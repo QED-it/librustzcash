@@ -744,7 +744,7 @@ pub mod testing {
         v: TxVersion,
     ) -> impl Strategy<Value = Option<Bundle<Authorized, ZatBalance>>> {
         #[cfg(zcash_unstable = "nu7")]
-        if v.has_orchard_zsa() {
+        if v.supports_zsa() {
             return (1usize..100)
                 .prop_flat_map(|n| prop::option::of(arb_zsa_bundle(n)))
                 .boxed();

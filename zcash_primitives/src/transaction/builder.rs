@@ -453,7 +453,7 @@ impl BuildConfig {
 /// the plain Ironwood bundle otherwise.
 fn ironwood_bundle_version(version: TxVersion) -> orchard::bundle::BundleVersion {
     #[cfg(zcash_unstable = "nu7")]
-    if version.has_orchard_zsa() {
+    if version.supports_zsa() {
         return orchard::bundle::BundleVersion::zsa();
     }
     let _ = version;
@@ -1010,7 +1010,7 @@ impl<P, U> Builder<P, U> {
 
         // The issuance bundle is carried by the vZSA format alone.
         #[cfg(zcash_unstable = "nu7")]
-        if self.issuance_builder.is_some() && !version.has_orchard_zsa() {
+        if self.issuance_builder.is_some() && !version.supports_zsa() {
             return Err(Error::TargetIncompatible(
                 self.consensus_branch_id,
                 version,
@@ -1179,7 +1179,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
         first_issuance: bool,
         rng: impl RngCore + CryptoRng,
     ) -> Result<(), Error<FE>> {
-        if !self.tx_version.has_orchard_zsa() {
+        if !self.tx_version.supports_zsa() {
             return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
         }
 
@@ -1212,7 +1212,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
         first_issuance: bool,
         rng: impl RngCore + CryptoRng,
     ) -> Result<(), Error<FE>> {
-        if !self.tx_version.has_orchard_zsa() {
+        if !self.tx_version.supports_zsa() {
             return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
         }
 
@@ -1228,7 +1228,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     /// Finalizes a given asset
     #[cfg(zcash_unstable = "nu7")]
     pub fn finalize_asset<FE>(&mut self, asset_desc_hash: &[u8; 32]) -> Result<(), Error<FE>> {
-        if !self.tx_version.has_orchard_zsa() {
+        if !self.tx_version.supports_zsa() {
             return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
         }
 
@@ -1246,7 +1246,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     /// a vZSA transaction.
     #[cfg(zcash_unstable = "nu7")]
     pub fn add_burn<FE>(&mut self, value: u64, asset: AssetBase) -> Result<(), Error<FE>> {
-        if !self.tx_version.has_orchard_zsa() {
+        if !self.tx_version.supports_zsa() {
             return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
         }
 
@@ -1376,7 +1376,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
         merkle_path: orchard::tree::MerklePath,
     ) -> Result<(), Error<FE>> {
         // In a vZSA transaction the Ironwood slot carries ZSA notes instead of Ironwood v3 ones.
-        let expected_version = if self.tx_version.has_orchard_zsa() {
+        let expected_version = if self.tx_version.supports_zsa() {
             orchard::note::NoteVersion::ZSA
         } else {
             orchard::note::NoteVersion::V3
@@ -1415,7 +1415,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
         memo: MemoBytes,
     ) -> Result<(), Error<FE>> {
         #[cfg(zcash_unstable = "nu7")]
-        if !bool::from(asset.is_zatoshi()) && !self.tx_version.has_orchard_zsa() {
+        if !bool::from(asset.is_zatoshi()) && !self.tx_version.supports_zsa() {
             return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
         }
         // Without the ZSA gate the Ironwood slot carries ZEC only.

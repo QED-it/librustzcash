@@ -212,8 +212,8 @@ impl TxVersion {
         }
     }
 
-    /// Returns `true` if this transaction version supports the Orchard ZSA protocol.
-    pub fn has_orchard_zsa(&self) -> bool {
+    /// Returns `true` if this transaction version supports Zcash Shielded Assets.
+    pub fn supports_zsa(&self) -> bool {
         match self {
             TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 | TxVersion::V5 => false,
             TxVersion::V6 => false,

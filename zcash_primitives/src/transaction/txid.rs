@@ -117,7 +117,7 @@ fn orchard_commitment_domain(version: TxVersion) -> (ValuePool, OrchardTxVersion
 /// Ironwood v6 format otherwise.
 fn ironwood_domain(version: TxVersion) -> (ValuePool, OrchardTxVersion) {
     #[cfg(zcash_unstable = "nu7")]
-    if version.has_orchard_zsa() {
+    if version.supports_zsa() {
         return (ValuePool::Ironwood, OrchardTxVersion::ZSA);
     }
     let _ = version;
@@ -578,7 +578,7 @@ pub fn to_txid(
     let transparent_digest = hash_transparent_txid_data(digests.transparent_digests.as_ref());
 
     #[cfg(zcash_unstable = "nu7")]
-    if txversion.has_orchard_zsa() {
+    if txversion.supports_zsa() {
         let txid_digest = to_hash_vzsa(
             consensus_branch_id,
             digests.header_digest,
@@ -655,7 +655,7 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
         if let Some(bundle) = transparent_bundle {
             for txin in &bundle.vin {
                 #[cfg(zcash_unstable = "nu7")]
-                if version.has_orchard_zsa() {
+                if version.supports_zsa() {
                     Vector::write(&mut h, &TRANSPARENT_SIGHASH_INFO_V0, |w, b| w.write_u8(*b))
                         .unwrap();
                 }
@@ -678,7 +678,7 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
 
             for spend in bundle.shielded_spends() {
                 #[cfg(zcash_unstable = "nu7")]
-                if version.has_orchard_zsa() {
+                if version.supports_zsa() {
                     Vector::write(&mut h, &SAPLING_SIGHASH_INFO_V0, |w, b| w.write_u8(*b)).unwrap();
                 }
                 h.write_all(&<[u8; 64]>::from(*spend.spend_auth_sig()))
@@ -690,7 +690,7 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
             }
 
             #[cfg(zcash_unstable = "nu7")]
-            if version.has_orchard_zsa() {
+            if version.supports_zsa() {
                 Vector::write(&mut h, &SAPLING_SIGHASH_INFO_V0, |w, b| w.write_u8(*b)).unwrap();
             }
             h.write_all(&<[u8; 64]>::from(bundle.authorization().binding_sig))
@@ -777,7 +777,7 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
         }
 
         #[cfg(zcash_unstable = "nu7")]
-        if _txversion.has_orchard_zsa() {
+        if _txversion.supports_zsa() {
             h.write_all(issue_digest.as_bytes()).unwrap();
         }
 

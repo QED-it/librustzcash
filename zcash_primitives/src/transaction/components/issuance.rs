@@ -265,7 +265,7 @@ pub mod testing {
     pub fn arb_bundle_for_version(
         v: TxVersion,
     ) -> impl Strategy<Value = Option<IssueBundle<Signed>>> {
-        if v.has_orchard_zsa() {
+        if v.supports_zsa() {
             Strategy::boxed((1usize..100).prop_flat_map(|n| prop::option::of(arb_issue_bundle(n))))
         } else {
             Strategy::boxed(Just(None))
