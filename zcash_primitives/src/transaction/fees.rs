@@ -23,7 +23,7 @@ pub trait FeeRule {
     /// outputs that may need to be created in order for inputs and outputs to balance.
     ///
     /// The asset_creation_count and total_issue_note_count parameters are only included with the
-    /// NU7 network upgrade.
+    /// NuZSA network upgrade.
     /// - asset_creation_count: The number of assets created for the first time in the transaction.
     ///   This needs to be obtained from the global issuance state.
     /// - total_issue_note_count: The total number of issue notes across all assets in the transaction.

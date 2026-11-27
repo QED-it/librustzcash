@@ -583,7 +583,7 @@ pub fn write_vzsa_bundle<W: Write>(
         writer.write_all(&[bundle.flag_byte()])?;
         writer.write_all(&bundle.anchor().to_bytes())?;
 
-        // nAGExpiryHeight must be zero for NU7
+        // nAGExpiryHeight must be zero for NuZSA
         writer.write_u32_le(0)?;
 
         write_burn(&mut writer, bundle.burn())?;

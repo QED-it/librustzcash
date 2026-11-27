@@ -983,6 +983,8 @@ impl<P, U> Builder<P, U> {
                 BranchId::Nu6_3 => true,
                 #[cfg(zcash_unstable = "nu7")]
                 BranchId::Nu7 => true,
+                #[cfg(zcash_unstable = "nu7")]
+                BranchId::NuZsa => true,
                 _ => false,
             };
             let ironwood_available = version.has_ironwood() && ironwood_branch;
@@ -2394,6 +2396,8 @@ mod tests {
             nu6_3: Some(BlockHeight::from_u32(10)),
             #[cfg(zcash_unstable = "nu7")]
             nu7: None,
+            #[cfg(zcash_unstable = "nu7")]
+            nu_zsa: None,
         }
     }
 
@@ -2411,6 +2415,16 @@ mod tests {
             nu6_2: Some(BlockHeight::from_u32(9)),
             nu6_3: Some(BlockHeight::from_u32(10)),
             nu7: Some(BlockHeight::from_u32(11)),
+            nu_zsa: None,
+        }
+    }
+
+    #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+    fn nu_zsa_test_network() -> zcash_protocol::local_consensus::LocalNetwork {
+        zcash_protocol::local_consensus::LocalNetwork {
+            nu7: None,
+            nu_zsa: Some(BlockHeight::from_u32(11)),
+            ..nu7_test_network()
         }
     }
 
@@ -2783,7 +2797,7 @@ mod tests {
     #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
     fn propose_version_rejects_v6_after_an_ironwood_output() {
         let mut builder = Builder::new(
-            nu7_test_network(),
+            nu_zsa_test_network(),
             11u32.into(),
             BuildConfig::Standard {
                 sapling_anchor: None,
@@ -2809,7 +2823,7 @@ mod tests {
         assert_matches!(
             builder.propose_version::<Infallible>(TxVersion::V6),
             Err(Error::TargetIncompatible(
-                BranchId::Nu7,
+                BranchId::NuZsa,
                 TxVersion::V6,
                 None
             ))
@@ -2835,7 +2849,7 @@ mod tests {
         for (from, _) in cases {
             for (to, zsa) in cases {
                 let mut builder = Builder::new(
-                    nu7_test_network(),
+                    nu_zsa_test_network(),
                     11u32.into(),
                     BuildConfig::Standard {
                         sapling_anchor: None,
@@ -3806,7 +3820,8 @@ mod tests {
         const EXPECTED_FEE: u64 = 525_000;
 
         let mut rng = OsRng;
-        let tx_height = TEST_NETWORK.activation_height(NetworkUpgrade::Nu7).unwrap();
+        let network = nu_zsa_test_network();
+        let tx_height = network.activation_height(NetworkUpgrade::NuZsa).unwrap();
 
         // Generate keys
         let sk = SpendingKey::from_zip32_seed(&[1u8; 32], 1, AccountId::ZERO).unwrap();
@@ -3865,7 +3880,7 @@ mod tests {
         };
 
         let mut builder = Builder::new(
-            TEST_NETWORK,
+            network,
             tx_height,
             BuildConfig::Standard {
                 sapling_anchor: Some(sapling::Anchor::empty_tree()),
@@ -3958,7 +3973,8 @@ mod tests {
         const ASSET_VALUE: u64 = 42;
 
         let mut rng = OsRng;
-        let tx_height = TEST_NETWORK.activation_height(NetworkUpgrade::Nu7).unwrap();
+        let network = nu_zsa_test_network();
+        let tx_height = network.activation_height(NetworkUpgrade::NuZsa).unwrap();
 
         let sk = SpendingKey::from_zip32_seed(&[7u8; 32], 1, AccountId::ZERO).unwrap();
         let fvk = FullViewingKey::from(&sk);
@@ -4023,7 +4039,7 @@ mod tests {
         };
 
         let mut builder = Builder::new(
-            TEST_NETWORK,
+            network,
             tx_height,
             BuildConfig::Standard {
                 sapling_anchor: Some(sapling::Anchor::empty_tree()),
@@ -4111,7 +4127,8 @@ mod tests {
         const BURN_VALUE: u64 = 7;
 
         let mut rng = OsRng;
-        let tx_height = TEST_NETWORK.activation_height(NetworkUpgrade::Nu7).unwrap();
+        let network = nu_zsa_test_network();
+        let tx_height = network.activation_height(NetworkUpgrade::NuZsa).unwrap();
 
         let sk = SpendingKey::from_zip32_seed(&[9u8; 32], 1, AccountId::ZERO).unwrap();
         let fvk = FullViewingKey::from(&sk);
@@ -4171,7 +4188,7 @@ mod tests {
         };
 
         let mut builder = Builder::new(
-            TEST_NETWORK,
+            network,
             tx_height,
             BuildConfig::Standard {
                 sapling_anchor: Some(sapling::Anchor::empty_tree()),

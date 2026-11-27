@@ -33,6 +33,8 @@ use crate::consensus::{BlockHeight, NetworkType, NetworkUpgrade, Parameters};
 ///         nu6_3: Some(BlockHeight::from_u32(1)),
 ///         #[cfg(zcash_unstable = "nu7")]
 ///         nu7: Some(BlockHeight::from_u32(1)),
+///         #[cfg(zcash_unstable = "nu7")]
+///         nu_zsa: Some(BlockHeight::from_u32(1)),
 ///     };
 ///     ```
 ///
@@ -50,6 +52,8 @@ pub struct LocalNetwork {
     pub nu6_3: Option<BlockHeight>,
     #[cfg(zcash_unstable = "nu7")]
     pub nu7: Option<BlockHeight>,
+    #[cfg(zcash_unstable = "nu7")]
+    pub nu_zsa: Option<BlockHeight>,
 }
 
 /// Parameters implementation for `LocalNetwork`
@@ -72,6 +76,8 @@ impl Parameters for LocalNetwork {
             NetworkUpgrade::Nu6_3 => self.nu6_3,
             #[cfg(zcash_unstable = "nu7")]
             NetworkUpgrade::Nu7 => self.nu7,
+            #[cfg(zcash_unstable = "nu7")]
+            NetworkUpgrade::NuZsa => self.nu_zsa,
         }
     }
 }
@@ -98,6 +104,8 @@ mod tests {
         let expected_nu6_3 = BlockHeight::from_u32(10);
         #[cfg(zcash_unstable = "nu7")]
         let expected_nu7 = BlockHeight::from_u32(11);
+        #[cfg(zcash_unstable = "nu7")]
+        let expected_nu_zsa = BlockHeight::from_u32(12);
 
         let regtest = LocalNetwork {
             overwinter: Some(expected_overwinter),
@@ -112,6 +120,8 @@ mod tests {
             nu6_3: Some(expected_nu6_3),
             #[cfg(zcash_unstable = "nu7")]
             nu7: Some(expected_nu7),
+            #[cfg(zcash_unstable = "nu7")]
+            nu_zsa: Some(expected_nu_zsa),
         };
 
         assert!(regtest.is_nu_active(NetworkUpgrade::Overwinter, expected_overwinter));
@@ -127,6 +137,11 @@ mod tests {
         // nu7 must not be activated at or below the nu6_3 height
         #[cfg(zcash_unstable = "nu7")]
         assert!(!regtest.is_nu_active(NetworkUpgrade::Nu7, expected_nu6_3));
+        #[cfg(zcash_unstable = "nu7")]
+        {
+            assert!(!regtest.is_nu_active(NetworkUpgrade::NuZsa, expected_nu7));
+            assert!(regtest.is_nu_active(NetworkUpgrade::NuZsa, expected_nu_zsa));
+        }
     }
 
     #[test]
@@ -143,6 +158,8 @@ mod tests {
         let expected_nu6_3 = BlockHeight::from_u32(10);
         #[cfg(zcash_unstable = "nu7")]
         let expected_nu7 = BlockHeight::from_u32(11);
+        #[cfg(zcash_unstable = "nu7")]
+        let expected_nu_zsa = BlockHeight::from_u32(12);
 
         let regtest = LocalNetwork {
             overwinter: Some(expected_overwinter),
@@ -157,6 +174,8 @@ mod tests {
             nu6_3: Some(expected_nu6_3),
             #[cfg(zcash_unstable = "nu7")]
             nu7: Some(expected_nu7),
+            #[cfg(zcash_unstable = "nu7")]
+            nu_zsa: Some(expected_nu_zsa),
         };
 
         assert_eq!(
@@ -204,6 +223,11 @@ mod tests {
             regtest.activation_height(NetworkUpgrade::Nu7),
             Some(expected_nu7)
         );
+        #[cfg(zcash_unstable = "nu7")]
+        assert_eq!(
+            regtest.activation_height(NetworkUpgrade::NuZsa),
+            Some(expected_nu_zsa)
+        );
     }
 
     #[test]
@@ -220,6 +244,8 @@ mod tests {
         let expected_nu6_3 = BlockHeight::from_u32(10);
         #[cfg(zcash_unstable = "nu7")]
         let expected_nu7 = BlockHeight::from_u32(11);
+        #[cfg(zcash_unstable = "nu7")]
+        let expected_nu_zsa = BlockHeight::from_u32(12);
 
         let regtest = LocalNetwork {
             overwinter: Some(expected_overwinter),
@@ -234,6 +260,8 @@ mod tests {
             nu6_3: Some(expected_nu6_3),
             #[cfg(zcash_unstable = "nu7")]
             nu7: Some(expected_nu7),
+            #[cfg(zcash_unstable = "nu7")]
+            nu_zsa: Some(expected_nu_zsa),
         };
 
         assert_eq!(regtest.coin_type(), constants::regtest::COIN_TYPE);

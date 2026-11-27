@@ -883,6 +883,15 @@ proptest! {
     }
 }
 
+#[cfg(all(test, zcash_unstable = "nu7"))]
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(10))]
+    #[test]
+    fn tx_serialization_roundtrip_nu_zsa(tx in arb_tx(BranchId::NuZsa)) {
+        check_roundtrip(tx)?;
+    }
+}
+
 #[test]
 fn zip_0143() {
     for tv in self::data::zip_0143::make_test_vectors() {
@@ -1138,7 +1147,7 @@ fn zsa_zip_0244() {
     fn to_test_txdata(
         tv: &self::data::zip_0244::TestVector,
     ) -> (TransactionData<TestUnauthorized>, TxDigests<Blake2bHash>) {
-        let tx = Transaction::read(&tv.tx[..], BranchId::Nu7).unwrap();
+        let tx = Transaction::read(&tv.tx[..], BranchId::NuZsa).unwrap();
 
         assert_eq!(tx.txid.as_ref(), &tv.txid);
         assert_eq!(tx.auth_commitment().as_ref(), &tv.auth_digest);
@@ -1295,7 +1304,7 @@ fn zsa_zip_0233() {
     fn to_test_txdata(
         tv: &self::zsa_zip_0233::TestVector,
     ) -> (TransactionData<TestUnauthorized>, TxDigests<Blake2bHash>) {
-        let tx = Transaction::read(&tv.tx[..], BranchId::Nu7).unwrap();
+        let tx = Transaction::read(&tv.tx[..], BranchId::NuZsa).unwrap();
 
         assert_eq!(tx.txid.as_ref(), &tv.txid);
         assert_eq!(tx.auth_commitment().as_ref(), &tv.auth_digest);

@@ -500,10 +500,10 @@ impl Parameters for MainNetwork {
             NetworkUpgrade::Nu6_1 => Some(BlockHeight(3_146_400)),
             NetworkUpgrade::Nu6_2 => Some(BlockHeight(3_364_600)),
             NetworkUpgrade::Nu6_3 => Some(BlockHeight(3_428_143)),
-            // FIXME: a fork placeholder, needed so that NU7 activates at all. The ZSA ZIPs
-            // deploy in an upgrade of their own, called NuZSA, whose height is not assigned.
             #[cfg(zcash_unstable = "nu7")]
-            NetworkUpgrade::Nu7 => Some(BlockHeight(4_500_000)),
+            NetworkUpgrade::Nu7 => None,
+            #[cfg(zcash_unstable = "nu7")]
+            NetworkUpgrade::NuZsa => None,
         }
     }
 }
@@ -535,9 +535,10 @@ impl Parameters for TestNetwork {
             NetworkUpgrade::Nu6_1 => Some(BlockHeight(3_536_500)),
             NetworkUpgrade::Nu6_2 => Some(BlockHeight(4_052_000)),
             NetworkUpgrade::Nu6_3 => Some(BlockHeight(4_134_000)),
-            // FIXME: a fork placeholder for NuZSA. Upstream's own NU7 testnet height is 4_465_026.
             #[cfg(zcash_unstable = "nu7")]
-            NetworkUpgrade::Nu7 => Some(BlockHeight(4_500_000)),
+            NetworkUpgrade::Nu7 => None,
+            #[cfg(zcash_unstable = "nu7")]
+            NetworkUpgrade::NuZsa => None,
         }
     }
 }
@@ -570,6 +571,8 @@ impl Parameters for RegtestNetwork {
             NetworkUpgrade::Nu6_3 => Some(BlockHeight(1)),
             #[cfg(zcash_unstable = "nu7")]
             NetworkUpgrade::Nu7 => Some(BlockHeight(1)),
+            #[cfg(zcash_unstable = "nu7")]
+            NetworkUpgrade::NuZsa => Some(BlockHeight(1)),
         }
     }
 }
@@ -655,6 +658,9 @@ pub enum NetworkUpgrade {
     /// [Nu7 (proposed)]: https://z.cash/upgrade/nu7/
     #[cfg(zcash_unstable = "nu7")]
     Nu7,
+    /// The NuZSA network upgrade, which deploys Zcash Shielded Assets.
+    #[cfg(zcash_unstable = "nu7")]
+    NuZsa,
 }
 
 #[cfg(feature = "std")]
@@ -675,6 +681,8 @@ impl fmt::Display for NetworkUpgrade {
             NetworkUpgrade::Nu6_3 => write!(f, "Nu6.3"),
             #[cfg(zcash_unstable = "nu7")]
             NetworkUpgrade::Nu7 => write!(f, "Nu7"),
+            #[cfg(zcash_unstable = "nu7")]
+            NetworkUpgrade::NuZsa => write!(f, "NuZsa"),
         }
     }
 }
@@ -697,6 +705,8 @@ impl NetworkUpgrade {
             NetworkUpgrade::Nu6_3 => BranchId::Nu6_3,
             #[cfg(zcash_unstable = "nu7")]
             NetworkUpgrade::Nu7 => BranchId::Nu7,
+            #[cfg(zcash_unstable = "nu7")]
+            NetworkUpgrade::NuZsa => BranchId::NuZsa,
         }
     }
 }
@@ -718,6 +728,8 @@ const UPGRADES_IN_ORDER: &[NetworkUpgrade] = &[
     NetworkUpgrade::Nu6_3,
     #[cfg(zcash_unstable = "nu7")]
     NetworkUpgrade::Nu7,
+    #[cfg(zcash_unstable = "nu7")]
+    NetworkUpgrade::NuZsa,
 ];
 
 /// The "grace period" defined in [ZIP 212].
@@ -772,9 +784,11 @@ pub enum BranchId {
     /// The consensus rules to be deployed by [`NetworkUpgrade::Nu6_3`].
     Nu6_3,
     /// The consensus rules to be deployed by [`NetworkUpgrade::Nu7`].
-    // FIXME: NU7 has no officially assigned consensus branch ID yet; the fork uses a placeholder.
     #[cfg(zcash_unstable = "nu7")]
     Nu7,
+    /// The consensus rules to be deployed by [`NetworkUpgrade::NuZsa`].
+    #[cfg(zcash_unstable = "nu7")]
+    NuZsa,
 }
 
 #[cfg(feature = "std")]
@@ -797,7 +811,9 @@ impl TryFrom<u32> for BranchId {
             0x5437_f330 => Ok(BranchId::Nu6_2),
             0x37a5_165b => Ok(BranchId::Nu6_3),
             #[cfg(zcash_unstable = "nu7")]
-            0x7719_0ad8 => Ok(BranchId::Nu7),
+            0xffff_ffff => Ok(BranchId::Nu7),
+            #[cfg(zcash_unstable = "nu7")]
+            0x7719_0ad8 => Ok(BranchId::NuZsa),
             _ => Err("Unknown consensus branch ID"),
         }
     }
@@ -817,11 +833,13 @@ impl From<BranchId> for u32 {
             BranchId::Nu6_1 => 0x4dec_4df0,
             BranchId::Nu6_2 => 0x5437_f330,
             BranchId::Nu6_3 => 0x37a5_165b,
+            #[cfg(zcash_unstable = "nu7")]
+            BranchId::Nu7 => 0xffff_ffff,
             // FIXME: a placeholder for the NuZSA branch ID, which is not assigned yet. It enters
             // every vZSA transaction header and its sighash, so test vectors must be regenerated
             // when it changes.
             #[cfg(zcash_unstable = "nu7")]
-            BranchId::Nu7 => 0x7719_0ad8,
+            BranchId::NuZsa => 0x7719_0ad8,
         }
     }
 }
@@ -861,6 +879,8 @@ impl BranchId {
             BranchId::Nu6_3 => NetworkUpgrade::Nu6_3,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => NetworkUpgrade::Nu7,
+            #[cfg(zcash_unstable = "nu7")]
+            BranchId::NuZsa => NetworkUpgrade::NuZsa,
         })
     }
 
@@ -924,13 +944,25 @@ impl BranchId {
                 .map(|lower| {
                     #[cfg(zcash_unstable = "nu7")]
                     let upper = params.activation_height(NetworkUpgrade::Nu7);
+                    // `Nu7` has no height on the public networks, so `NuZsa` can end NU6.3.
+                    #[cfg(zcash_unstable = "nu7")]
+                    let upper = upper.or(params.activation_height(NetworkUpgrade::NuZsa));
                     #[cfg(not(zcash_unstable = "nu7"))]
                     let upper = None;
                     (lower, upper)
                 }),
+            // `NuZsa` follows `Nu7`, so it ends the NU7 epoch where it has a height.
+            #[cfg(zcash_unstable = "nu7")]
+            BranchId::Nu7 if params.activation_height(NetworkUpgrade::NuZsa).is_some() => params
+                .activation_height(NetworkUpgrade::Nu7)
+                .map(|lower| (lower, params.activation_height(NetworkUpgrade::NuZsa))),
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => params
                 .activation_height(NetworkUpgrade::Nu7)
+                .map(|lower| (lower, None)),
+            #[cfg(zcash_unstable = "nu7")]
+            BranchId::NuZsa => params
+                .activation_height(NetworkUpgrade::NuZsa)
                 .map(|lower| (lower, None)),
         }
     }
@@ -948,6 +980,8 @@ impl BranchId {
             BranchId::Nu6_3 => true,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => false,
+            #[cfg(zcash_unstable = "nu7")]
+            BranchId::NuZsa => false,
         }
     }
 
@@ -960,6 +994,8 @@ impl BranchId {
             BranchId::Nu6_3 => true,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => true,
+            #[cfg(zcash_unstable = "nu7")]
+            BranchId::NuZsa => true,
         }
     }
 
@@ -972,6 +1008,8 @@ impl BranchId {
             BranchId::Nu6_3 => true,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => true,
+            #[cfg(zcash_unstable = "nu7")]
+            BranchId::NuZsa => true,
         }
     }
 
@@ -987,6 +1025,8 @@ impl BranchId {
             Nu6_3 => Some(OrchardProtocolRevision::V3),
             #[cfg(zcash_unstable = "nu7")]
             Nu7 => Some(OrchardProtocolRevision::V3),
+            #[cfg(zcash_unstable = "nu7")]
+            NuZsa => Some(OrchardProtocolRevision::V3),
         }
     }
 }
@@ -1036,6 +1076,8 @@ pub mod testing {
             BranchId::Nu6_3,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7,
+            #[cfg(zcash_unstable = "nu7")]
+            BranchId::NuZsa,
         ])
     }
 
@@ -1142,6 +1184,11 @@ mod tests {
             BranchId::Nu7.orchard_protocol_revision(),
             Some(OrchardProtocolRevision::V3)
         );
+        #[cfg(zcash_unstable = "nu7")]
+        assert_eq!(
+            BranchId::NuZsa.orchard_protocol_revision(),
+            Some(OrchardProtocolRevision::V3)
+        );
     }
 
     #[test]
@@ -1198,25 +1245,9 @@ mod tests {
             BranchId::for_height(&MAIN_NETWORK, BlockHeight(3_428_143)),
             BranchId::Nu6_3,
         );
-        #[cfg(not(zcash_unstable = "nu7"))]
         assert_eq!(
             BranchId::for_height(&MAIN_NETWORK, BlockHeight(5_000_000)),
             BranchId::Nu6_3,
-        );
-        #[cfg(zcash_unstable = "nu7")]
-        assert_eq!(
-            BranchId::for_height(&MAIN_NETWORK, BlockHeight(4_499_999)),
-            BranchId::Nu6_3,
-        );
-        #[cfg(zcash_unstable = "nu7")]
-        assert_eq!(
-            BranchId::for_height(&MAIN_NETWORK, BlockHeight(4_500_000)),
-            BranchId::Nu7,
-        );
-        #[cfg(zcash_unstable = "nu7")]
-        assert_eq!(
-            BranchId::for_height(&MAIN_NETWORK, BlockHeight(5_000_000)),
-            BranchId::Nu7,
         );
     }
 }
