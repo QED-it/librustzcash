@@ -41,11 +41,11 @@ pub const V6_TX_VERSION: u32 = 6;
 /// The version group ID for Zcash v6 transactions.
 pub const V6_VERSION_GROUP_ID: u32 = 0xD884B698;
 
-/// Transaction version 7, specified in the [ZSA transaction format draft](https://github.com/QED-it/zips/blob/zsa1/zips/draft-qedit-zsa-transaction-format-and-digests.rst).
-// FIXME: the draft leaves the version number unassigned, and upstream has taken 7 for NuTachyon,
-// so this value is provisional.
+/// The vZSA transaction version, specified in the [ZSA transaction format draft](https://github.com/QED-it/zips/blob/zsa1/zips/draft-qedit-zsa-transaction-format-and-digests.rst).
+// FIXME: the draft leaves the version number unassigned, so this is the value that the test
+// vectors of QED-it/zcash-test-vectors use.
 #[cfg(zcash_unstable = "nu7")]
-pub const VZSA_TX_VERSION: u32 = 7;
+pub const VZSA_TX_VERSION: u32 = 99;
 /// The version group ID for Zcash vZSA transactions.
 // FIXME: the draft requires this value but calls it provisional, so test vectors that encode it
 // must be regenerated if it changes.
