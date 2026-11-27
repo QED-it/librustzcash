@@ -82,7 +82,7 @@ pub mod tor;
 
 pub use decrypt::{DecryptedOutput, TransferType, decrypt_transaction};
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 use orchard::note::AssetBase;
 
 #[deprecated(note = "This module is deprecated; use `::zcash_keys::address` instead.")]
@@ -111,7 +111,7 @@ pub mod zip321 {
 extern crate assert_matches;
 
 /// This is a helper function that indicates no assets are newly created.
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn no_new_assets(_: &AssetBase) -> bool {
     false
 }

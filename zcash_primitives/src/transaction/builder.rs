@@ -10,7 +10,7 @@ use ::sapling::{Note, PaymentAddress, builder::SaplingMetadata};
 use ::transparent::{
     address::TransparentAddress, builder::TransparentBuilder, bundle::TxOut, coinbase,
 };
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 use orchard::builder::BuildError::BundleTypeNotSatisfiable;
 use orchard::note::AssetBase;
 use zcash_protocol::{
@@ -51,7 +51,7 @@ use {::transparent::builder::TransparentInputInfo, zcash_script::script};
 #[cfg(not(feature = "transparent-inputs"))]
 use core::convert::Infallible;
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 use orchard::{
     Address, issuance,
     issuance::auth::{IssueAuthKey, IssueValidatingKey, ZSASchnorr},
@@ -122,16 +122,16 @@ pub enum Error<FE> {
     /// or without an Ironwood anchor, but an Ironwood spend or output was added.
     IronwoodBuilderNotAvailable,
     /// The issuance bundle not initialized.
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     IssuanceBuilderNotAvailable,
     /// The issuance key not initialized.
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     IssuanceKeyNotAvailable,
     /// An error occurred in constructing the Issuance bundle.
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     IssuanceBundle(issuance::Error),
     /// Issuance bundle already initialized.
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     IssuanceBundleAlreadyInitialized,
     /// Anchors can be deferred to proving time only under a transaction version whose
     /// txid and sighash exclude shielded anchors (V6, NU6.3 onward); this version commits
@@ -190,13 +190,13 @@ impl<FE: fmt::Display> fmt::Display for Error<FE> {
                 f,
                 "Cannot create Ironwood transactions without an Ironwood anchor, or before NU6.3 activation"
             ),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             Error::IssuanceBuilderNotAvailable => write!(f, "Issuance bundle not initialized"),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             Error::IssuanceKeyNotAvailable => write!(f, "Issuance key not initialized"),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             Error::IssuanceBundle(err) => write!(f, "Issuance bundle internal error: {err:?}"),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             Error::IssuanceBundleAlreadyInitialized => {
                 write!(f, "Issuance bundle already initialized")
             }
@@ -452,7 +452,7 @@ impl BuildConfig {
 /// The [`orchard::bundle::BundleVersion`] of the Ironwood slot for a transaction version: the ZSA bundle in vZSA,
 /// the plain Ironwood bundle otherwise.
 fn ironwood_bundle_version(version: TxVersion) -> orchard::bundle::BundleVersion {
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     if version.supports_zsa() {
         return orchard::bundle::BundleVersion::zsa();
     }
@@ -490,7 +490,7 @@ fn orchard_action_count(
 
     // The builder pairs each asset on its own, so the assets need this many actions between them,
     // with no minimum of their own. The bundle has whichever of the two bounds is larger.
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     let count = count.max(
         builder
             .spend_output_counts()
@@ -712,9 +712,9 @@ impl<P: consensus::Parameters> DeferredPcztBuilder<P> {
                     orchard::bundle::BundleVersion::ironwood_v3(),
                 )
                 .map_err(FeeError::Bundle)?,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
             )
             .map_err(FeeError::FeeRule)
@@ -877,9 +877,9 @@ pub struct Builder<P, U> {
     orchard_builder: Option<orchard::builder::Builder>,
     orchard_bundle_version: Option<orchard::bundle::BundleVersion>,
     ironwood_builder: Option<orchard::builder::Builder>,
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     issuance_builder: Option<IssueBundle<issuance::AwaitingNullifier>>,
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     issuance_isk: Option<orchard::issuance::auth::IssueAuthKey<ZSASchnorr>>,
     _progress_notifier: U,
 }
@@ -936,7 +936,7 @@ impl<P, U> Builder<P, U> {
     /// added to this builder (i.e. the transaction will carry an Ironwood bundle).
     fn ironwood_in_use(&self) -> bool {
         self.ironwood_builder.as_ref().is_some_and(|b| {
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             if !b.burn().is_empty() {
                 return true;
             }
@@ -983,7 +983,7 @@ impl<P, U> Builder<P, U> {
                 BranchId::Nu6_3 => true,
                 #[cfg(zcash_unstable = "nu7")]
                 BranchId::Nu7 => true,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 BranchId::NuZsa => true,
                 _ => false,
             };
@@ -998,7 +998,7 @@ impl<P, U> Builder<P, U> {
 
             // The vZSA Ironwood slot carries the ZSA bundle, so a version that requires another
             // bundle version cannot take over a slot that is already in use.
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             if ironwood_bundle_version(version) != ironwood_bundle_version(self.tx_version)
                 && self.ironwood_in_use()
             {
@@ -1011,7 +1011,7 @@ impl<P, U> Builder<P, U> {
         }
 
         // The issuance bundle is carried by the vZSA format alone.
-        #[cfg(zcash_unstable = "nu7")]
+        #[cfg(zcash_unstable = "nuzsa")]
         if self.issuance_builder.is_some() && !version.supports_zsa() {
             return Err(Error::TargetIncompatible(
                 self.consensus_branch_id,
@@ -1021,7 +1021,7 @@ impl<P, U> Builder<P, U> {
         }
 
         // FIXME: temporary, vZSA would lose this amount. Drop at the sync, see `has_zip233`.
-        #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
+        #[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
         if version == TxVersion::VZsa && self.zip233_amount != Zatoshis::ZERO {
             return Err(Error::TargetIncompatible(
                 self.consensus_branch_id,
@@ -1049,7 +1049,7 @@ impl<P, U> Builder<P, U> {
         // the same one, so moving between them leaves it alone, even though v5 has no slot: an
         // unused builder is harmless, because the check above, which the build repeats, refuses a
         // version without the slot while the slot is in use.
-        #[cfg(zcash_unstable = "nu7")]
+        #[cfg(zcash_unstable = "nuzsa")]
         {
             let bundle_version = ironwood_bundle_version(version);
             if bundle_version != ironwood_bundle_version(self.tx_version) {
@@ -1130,9 +1130,9 @@ impl<P: consensus::Parameters> Builder<P, ()> {
             orchard_builder,
             orchard_bundle_version,
             ironwood_builder,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issuance_builder: None,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issuance_isk: None,
             _progress_notifier: (),
         }
@@ -1163,16 +1163,16 @@ impl<P: consensus::Parameters> Builder<P, ()> {
             orchard_builder: self.orchard_builder,
             orchard_bundle_version: self.orchard_bundle_version,
             ironwood_builder: self.ironwood_builder,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issuance_builder: self.issuance_builder,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issuance_isk: self.issuance_isk,
             _progress_notifier,
         }
     }
 
     /// Creates IssuanceBundle and adds an Issuance action to the transaction.
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     pub fn init_issuance_bundle<FE>(
         &mut self,
         ik: IssueAuthKey<ZSASchnorr>,
@@ -1205,7 +1205,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     }
 
     /// Adds an Issuance action to the transaction.
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     pub fn add_recipient<FE>(
         &mut self,
         asset_desc_hash: [u8; 32],
@@ -1228,7 +1228,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     }
 
     /// Finalizes a given asset
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     pub fn finalize_asset<FE>(&mut self, asset_desc_hash: &[u8; 32]) -> Result<(), Error<FE>> {
         if !self.tx_version.supports_zsa() {
             return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
@@ -1246,7 +1246,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     ///
     /// Burning is a ZSA feature, so it targets the Ironwood slot, which carries the ZSA bundle in
     /// a vZSA transaction.
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     pub fn add_burn<FE>(&mut self, value: u64, asset: AssetBase) -> Result<(), Error<FE>> {
         if !self.tx_version.supports_zsa() {
             return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
@@ -1413,15 +1413,15 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
         ovk: Option<orchard::keys::OutgoingViewingKey>,
         recipient: orchard::Address,
         value: Zatoshis,
-        #[cfg(zcash_unstable = "nu7")] asset: AssetBase,
+        #[cfg(zcash_unstable = "nuzsa")] asset: AssetBase,
         memo: MemoBytes,
     ) -> Result<(), Error<FE>> {
-        #[cfg(zcash_unstable = "nu7")]
+        #[cfg(zcash_unstable = "nuzsa")]
         if !bool::from(asset.is_zatoshi()) && !self.tx_version.supports_zsa() {
             return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
         }
         // Without the ZSA gate the Ironwood slot carries ZEC only.
-        #[cfg(not(zcash_unstable = "nu7"))]
+        #[cfg(not(zcash_unstable = "nuzsa"))]
         let asset = AssetBase::zatoshi();
 
         self.ironwood_builder
@@ -1562,7 +1562,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     pub fn get_fee<FR: FeeRule>(
         &self,
         fee_rule: &FR,
-        #[cfg(zcash_unstable = "nu7")] is_new_asset: impl Fn(&AssetBase) -> bool,
+        #[cfg(zcash_unstable = "nuzsa")] is_new_asset: impl Fn(&AssetBase) -> bool,
     ) -> Result<Zatoshis, FeeError<FR::Error>> {
         #[cfg(feature = "transparent-inputs")]
         let transparent_inputs = self.transparent_builder.inputs();
@@ -1617,7 +1617,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
                     })
                     .map_err(FeeError::Bundle)?,
                 ironwood_actions,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 self.issuance_builder.as_ref().map_or(0, |bundle| {
                     bundle
                         .actions()
@@ -1630,7 +1630,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
                         })
                         .count()
                 }),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 self.issuance_builder
                     .as_ref()
                     .map_or(0, |bundle| bundle.get_all_notes().len()),
@@ -1644,7 +1644,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     }
 }
 
-#[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+#[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
 trait BuildInternalAuth:
     Authorization<
         SaplingAuth = sapling::builder::InProgress<
@@ -1660,7 +1660,7 @@ trait BuildInternalAuth:
 {
 }
 
-#[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+#[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
 impl<T> BuildInternalAuth for T where
     T: Authorization<
             SaplingAuth = sapling::builder::InProgress<
@@ -1676,7 +1676,7 @@ impl<T> BuildInternalAuth for T where
 {
 }
 
-#[cfg(all(feature = "circuits", not(zcash_unstable = "nu7")))]
+#[cfg(all(feature = "circuits", not(zcash_unstable = "nuzsa")))]
 trait BuildInternalAuth:
     Authorization<
         SaplingAuth = sapling::builder::InProgress<
@@ -1691,7 +1691,7 @@ trait BuildInternalAuth:
 {
 }
 
-#[cfg(all(feature = "circuits", not(zcash_unstable = "nu7")))]
+#[cfg(all(feature = "circuits", not(zcash_unstable = "nuzsa")))]
 impl<T> BuildInternalAuth for T where
     T: Authorization<
             SaplingAuth = sapling::builder::InProgress<
@@ -1731,7 +1731,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
         spend_prover: &SP,
         output_prover: &OP,
         fee_rule: &FR,
-        #[cfg(zcash_unstable = "nu7")] is_new_asset: impl Fn(&AssetBase) -> bool,
+        #[cfg(zcash_unstable = "nuzsa")] is_new_asset: impl Fn(&AssetBase) -> bool,
     ) -> Result<BuildResult, Error<FR::Error>> {
         match &self.build_config {
             BuildConfig::Coinbase { miner_data } => {
@@ -1757,7 +1757,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
                 let fee = self
                     .get_fee(
                         fee_rule,
-                        #[cfg(zcash_unstable = "nu7")]
+                        #[cfg(zcash_unstable = "nuzsa")]
                         is_new_asset,
                     )
                     .map_err(Error::Fee)?;
@@ -1893,7 +1893,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             None => (None, orchard::builder::BundleMetadata::empty()),
         };
 
-        #[cfg(zcash_unstable = "nu7")]
+        #[cfg(zcash_unstable = "nuzsa")]
         let issue_bundle_awaiting_sighash = match self.issuance_builder {
             Some(b) => {
                 let nullifier =
@@ -1926,7 +1926,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             sapling_bundle,
             orchard_bundle: unproven_orchard_bundle,
             ironwood_bundle,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issue_bundle: issue_bundle_awaiting_sighash,
         };
 
@@ -2011,7 +2011,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             .transpose()
             .map_err(Error::OrchardBuild)?;
 
-        #[cfg(zcash_unstable = "nu7")]
+        #[cfg(zcash_unstable = "nuzsa")]
         let issue_bundle = if let Some(bundle) = unauthed_tx.issue_bundle {
             let prepared = bundle.prepare(*shielded_sig_commitment.as_ref());
             let isk = self
@@ -2028,15 +2028,15 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             .map(|b| {
                 // In a vZSA transaction the Ironwood slot carries the ZSA bundle, which is proved
                 // under the ZSA circuit rather than the branch's Orchard circuit.
-                #[cfg(all(zcash_unstable = "nu7", feature = "std"))]
+                #[cfg(all(zcash_unstable = "nuzsa", feature = "std"))]
                 let proving_key = cached_orchard_proving_key(
                     ironwood_bundle_version(unauthed_tx.version).circuit_version(),
                 );
-                #[cfg(all(zcash_unstable = "nu7", not(feature = "std")))]
+                #[cfg(all(zcash_unstable = "nuzsa", not(feature = "std")))]
                 let proving_key = &orchard::circuit::ProvingKey::build(
                     ironwood_bundle_version(unauthed_tx.version).circuit_version(),
                 );
-                #[cfg(not(zcash_unstable = "nu7"))]
+                #[cfg(not(zcash_unstable = "nuzsa"))]
                 let proving_key = orchard_proving_key
                     .expect("proving key is built when an Ironwood bundle is present");
                 b.create_proof(proving_key, &mut rng).and_then(|b| {
@@ -2063,7 +2063,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             sapling_bundle,
             orchard_bundle,
             ironwood_bundle,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issue_bundle,
         };
 
@@ -2088,12 +2088,12 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
         self,
         mut rng: R,
         fee_rule: &FR,
-        #[cfg(zcash_unstable = "nu7")] is_new_asset: impl Fn(&AssetBase) -> bool,
+        #[cfg(zcash_unstable = "nuzsa")] is_new_asset: impl Fn(&AssetBase) -> bool,
     ) -> Result<PcztResult<P>, Error<FR::Error>> {
         let fee = self
             .get_fee(
                 fee_rule,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 is_new_asset,
             )
             .map_err(Error::Fee)?;
@@ -2186,7 +2186,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
 
 /// The nullifier that seeds issuance note randomness: the first action of the ZSA bundle, which
 /// a vZSA transaction carries in its Ironwood slot.
-#[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+#[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
 fn first_nullifier<A: orchard::bundle::Authorization>(
     ironwood_bundle: &Option<orchard::Bundle<A, ZatBalance>>,
 ) -> Option<&orchard::note::Nullifier> {
@@ -2270,7 +2270,7 @@ mod testing {
             transparent_signing_set: &TransparentSigningSet,
             sapling_extsks: &[sapling::zip32::ExtendedSpendingKey],
             orchard_saks: &[orchard::keys::SpendAuthorizingKey],
-            #[cfg(zcash_unstable = "nu7")] is_new_asset: impl Fn(&orchard::note::AssetBase) -> bool,
+            #[cfg(zcash_unstable = "nuzsa")] is_new_asset: impl Fn(&orchard::note::AssetBase) -> bool,
             rng: R,
         ) -> Result<BuildResult, Error<zip317::FeeError>> {
             struct FakeCryptoRng<R: RngCore>(R);
@@ -2302,7 +2302,7 @@ mod testing {
                 &MockOutputProver,
                 #[allow(deprecated)]
                 &zip317::FeeRule::standard(),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 is_new_asset,
             )
         }
@@ -2336,7 +2336,7 @@ mod tests {
         },
     };
 
-    #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     #[cfg(not(feature = "transparent-inputs"))]
     use zip32::AccountId;
 
@@ -2351,7 +2351,7 @@ mod tests {
         zip32::AccountId,
     };
 
-    #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     use {
         crate::transaction::fees::zip317,
         nonempty::NonEmpty,
@@ -2371,7 +2371,7 @@ mod tests {
     };
 
     /// This is a helper function for testing that indicates no assets are newly created.
-    #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     fn no_new_assets(_: &orchard::note::AssetBase) -> bool {
         false
     }
@@ -2396,7 +2396,7 @@ mod tests {
             nu6_3: Some(BlockHeight::from_u32(10)),
             #[cfg(zcash_unstable = "nu7")]
             nu7: None,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             nu_zsa: None,
         }
     }
@@ -2415,11 +2415,12 @@ mod tests {
             nu6_2: Some(BlockHeight::from_u32(9)),
             nu6_3: Some(BlockHeight::from_u32(10)),
             nu7: Some(BlockHeight::from_u32(11)),
+            #[cfg(zcash_unstable = "nuzsa")]
             nu_zsa: None,
         }
     }
 
-    #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     fn nu_zsa_test_network() -> zcash_protocol::local_consensus::LocalNetwork {
         zcash_protocol::local_consensus::LocalNetwork {
             nu7: None,
@@ -2546,7 +2547,7 @@ mod tests {
                 None,
                 recipient,
                 Zatoshis::const_from_u64(10_000),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 orchard::note::AssetBase::zatoshi(),
                 MemoBytes::empty(),
             )
@@ -2615,7 +2616,7 @@ mod tests {
             .build_for_pczt(
                 OsRng,
                 &crate::transaction::fees::zip317::FeeRule::standard(),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 |_| false,
             )
             .unwrap();
@@ -2649,7 +2650,7 @@ mod tests {
                 None,
                 recipient,
                 Zatoshis::const_from_u64(10_000),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 orchard::note::AssetBase::zatoshi(),
                 MemoBytes::empty(),
             )
@@ -2659,7 +2660,7 @@ mod tests {
             builder.build_for_pczt(
                 OsRng,
                 &crate::transaction::fees::zip317::FeeRule::standard(),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 |_| false,
             ),
             Err(Error::InsufficientFunds(_))
@@ -2693,7 +2694,7 @@ mod tests {
                 None,
                 recipient,
                 Zatoshis::const_from_u64(10_000),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 orchard::note::AssetBase::zatoshi(),
                 MemoBytes::empty(),
             )
@@ -2703,7 +2704,7 @@ mod tests {
             builder.build_for_pczt(
                 OsRng,
                 &crate::transaction::fees::zip317::FeeRule::standard(),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 |_| false,
             ),
             Err(Error::TargetIncompatible(
@@ -2794,7 +2795,7 @@ mod tests {
     /// The vZSA Ironwood slot carries the ZSA bundle, so a lower version proposed after an
     /// Ironwood output has been added must be refused rather than pair the two.
     #[test]
-    #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     fn propose_version_rejects_v6_after_an_ironwood_output() {
         let mut builder = Builder::new(
             nu_zsa_test_network(),
@@ -2835,7 +2836,7 @@ mod tests {
     /// its bundle version, so the test tells them apart with a burn, which only the ZSA bundle of
     /// vZSA accepts.
     #[test]
-    #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     fn propose_version_rebuilds_the_ironwood_slot_for_every_pair() {
         let ik = IssueValidatingKey::from(&IssueAuthKey::from_zip32_seed(&[9; 32], 1, 0).unwrap());
         let asset_desc = compute_asset_desc_hash(&NonEmpty::from_slice(b"asset").unwrap());
@@ -2942,7 +2943,7 @@ mod tests {
     /// The ZSA builder pads each asset on its own, so a bundle carrying two assets has more
     /// actions than the totals of its spends and outputs imply.
     #[test]
-    #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     fn orchard_action_count_counts_each_asset() {
         let sk = orchard::keys::SpendingKey::from_bytes([7; 32]).unwrap();
         let fvk = orchard::keys::FullViewingKey::from(&sk);
@@ -3156,7 +3157,7 @@ mod tests {
                 None,
                 recipient,
                 Zatoshis::const_from_u64(85_000),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 orchard::note::AssetBase::zatoshi(),
                 MemoBytes::empty(),
             )
@@ -3166,7 +3167,7 @@ mod tests {
             .build_for_pczt(
                 OsRng,
                 &crate::transaction::fees::zip317::FeeRule::standard(),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 no_new_assets,
             )
             .unwrap();
@@ -3247,9 +3248,9 @@ mod tests {
             orchard_builder: None,
             orchard_bundle_version: None,
             ironwood_builder: None,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issuance_builder: None,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issuance_isk: None,
             _progress_notifier: (),
         };
@@ -3287,7 +3288,7 @@ mod tests {
                 &transparent_signing_set,
                 &[],
                 &[],
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 no_new_assets,
                 OsRng,
             )
@@ -3343,7 +3344,7 @@ mod tests {
                 &transparent_signing_set,
                 &[],
                 &[],
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 |_| false,
                 OsRng,
             )
@@ -3373,7 +3374,7 @@ mod tests {
                 &TransparentSigningSet::new(),
                 &[],
                 &[],
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 |_| false,
                 OsRng,
             ),
@@ -3434,7 +3435,7 @@ mod tests {
                 &TransparentSigningSet::new(),
                 &[extsk],
                 &[],
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 no_new_assets,
                 OsRng,
             )
@@ -3470,7 +3471,7 @@ mod tests {
                     &TransparentSigningSet::new(),
                     &[],
                     &[],
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     no_new_assets,
                     OsRng,
                 ),
@@ -3508,7 +3509,7 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     no_new_assets,
                     OsRng
                 ),
@@ -3539,7 +3540,7 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     no_new_assets,
                     OsRng
                 ),
@@ -3567,7 +3568,7 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     no_new_assets,
                     OsRng
                 ),
@@ -3622,7 +3623,7 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     no_new_assets,
                     OsRng
                 ),
@@ -3669,7 +3670,7 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     no_new_assets,
                     OsRng
                 ),
@@ -3730,7 +3731,7 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     no_new_assets,
                     OsRng,
                 )
@@ -3789,7 +3790,7 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     no_new_assets,
                     OsRng,
                 )
@@ -3803,7 +3804,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     #[test]
     fn check_zsa_issuance_fees() {
         const OLD_NOTE_VALUE: u64 = 10_000_000;
@@ -3907,7 +3908,7 @@ mod tests {
                 Some(fvk.to_ovk(Scope::External)),
                 recipient,
                 Zatoshis::from_u64(OLD_NOTE_VALUE - EXPECTED_FEE).unwrap(),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 AssetBase::zatoshi(),
                 MemoBytes::empty(),
             )
@@ -3941,7 +3942,7 @@ mod tests {
                 &TransparentSigningSet::new(),
                 &[],
                 &[SpendAuthorizingKey::from(&sk)],
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 is_new_asset,
                 OsRng,
             )
@@ -3960,7 +3961,7 @@ mod tests {
 
     /// A vZSA transaction can move a custom asset: the ZSA note is spent from and paid back into
     /// the Ironwood slot, while a separate ZEC note covers the fee.
-    #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     #[test]
     fn transfer_custom_asset_in_vzsa() {
         use rand_core::RngCore;
@@ -4071,7 +4072,7 @@ mod tests {
                 Some(fvk.to_ovk(Scope::External)),
                 recipient,
                 Zatoshis::from_u64(ZEC_OUTPUT_VALUE).unwrap(),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 AssetBase::zatoshi(),
                 MemoBytes::empty(),
             )
@@ -4115,7 +4116,7 @@ mod tests {
 
     /// Burning is a ZSA feature, so it must reach the Ironwood slot: the burned asset is spent
     /// from that slot and recorded in the bundle's burn list, while a ZEC note covers the fee.
-    #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     #[test]
     fn burn_custom_asset_in_vzsa() {
         use rand_core::RngCore;

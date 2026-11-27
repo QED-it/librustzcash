@@ -1742,7 +1742,7 @@ mod tests {
             nu6_3: one,
             #[cfg(zcash_unstable = "nu7")]
             nu7: one,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             nu_zsa: one,
         }
     }

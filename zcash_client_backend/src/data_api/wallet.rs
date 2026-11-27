@@ -124,7 +124,7 @@ use {
 };
 
 #[cfg(feature = "orchard")]
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 use orchard::note::AssetBase;
 
 pub mod input_selection;
@@ -2243,7 +2243,7 @@ where
                     external_ovk.map(|k| k.into()),
                     to,
                     payment_amount,
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     AssetBase::zatoshi(),
                     memo.clone(),
                 )?;
@@ -2441,7 +2441,7 @@ where
                         internal_ovk.map(|k| k.into()),
                         change_address,
                         change_value.value(),
-                        #[cfg(zcash_unstable = "nu7")]
+                        #[cfg(zcash_unstable = "nuzsa")]
                         AssetBase::zatoshi(),
                         memo.clone(),
                     )?;
@@ -2664,7 +2664,7 @@ where
         spend_prover,
         output_prover,
         fee_rule,
-        #[cfg(zcash_unstable = "nu7")]
+        #[cfg(zcash_unstable = "nuzsa")]
         crate::no_new_assets,
     )?;
 
@@ -2966,7 +2966,7 @@ where
     let mut build_result = build_state.builder.build_for_pczt(
         OsRng,
         fee_rule,
-        #[cfg(zcash_unstable = "nu7")]
+        #[cfg(zcash_unstable = "nuzsa")]
         crate::no_new_assets,
     )?;
 

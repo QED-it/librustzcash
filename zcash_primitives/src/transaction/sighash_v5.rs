@@ -145,7 +145,7 @@ pub fn v5_signature_hash<
     );
 
     // An issuance bundle exists only in vZSA transactions.
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     assert!(txid_parts.issue_digest.is_none());
 
     to_hash(

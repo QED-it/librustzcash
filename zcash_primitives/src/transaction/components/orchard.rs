@@ -1,7 +1,7 @@
 //! Functions for parsing & serialization of Orchard transaction components.
 use crate::encoding::ReadBytesExt;
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 use {
     crate::{
         encoding::WriteBytesExt,
@@ -255,7 +255,7 @@ pub fn read_v6_bundle<R: Read>(
 /// Rejects bundle versions that are not valid for the vZSA transaction format, whose Ironwood slot
 /// always carries the ZSA bundle ([`BundleVersion::zsa`]). The version is fixed by the transaction
 /// version rather than by the consensus branch, because v6 remains valid in the same branch.
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn check_vzsa_bundle_version(bundle_version: BundleVersion) -> io::Result<()> {
     if bundle_version == BundleVersion::zsa() {
         Ok(())
@@ -268,7 +268,7 @@ fn check_vzsa_bundle_version(bundle_version: BundleVersion) -> io::Result<()> {
 }
 
 /// Reads the Ironwood ZSA [`orchard::Bundle`] of a vZSA transaction.
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub fn read_vzsa_bundle<R: Read>(
     mut reader: R,
 ) -> io::Result<Option<orchard::Bundle<Authorized, ZatBalance>>> {
@@ -341,12 +341,12 @@ pub fn read_vzsa_bundle<R: Read>(
 }
 
 /// Reads burn for OrchardZSA
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub fn read_burn<R: Read>(mut reader: &mut R) -> io::Result<Vec<(AssetBase, NoteValue)>> {
     Vector::read(&mut reader, read_burn_item)
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn read_burn_item<R: Read>(reader: &mut R) -> io::Result<(AssetBase, NoteValue)> {
     Ok((read_asset(reader)?, read_note_value(reader)?))
 }
@@ -462,7 +462,7 @@ pub fn read_signature<R: Read, T: SigType>(mut reader: R) -> io::Result<OrchardS
     ))
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn read_versioned_signature<R: Read, T: SigType>(mut reader: R) -> io::Result<OrchardSig<T>> {
     let sighash_info_bytes = Vector::read(&mut reader, |r| r.read_u8())?;
     let sighash_kind =
@@ -478,7 +478,7 @@ fn read_versioned_signature<R: Read, T: SigType>(mut reader: R) -> io::Result<Or
     ))
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn write_versioned_signature<W: Write, T: SigType>(
     mut writer: W,
     versioned_sig: &OrchardSig<T>,
@@ -522,7 +522,7 @@ fn write_bundle<W: Write>(
     Ok(())
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn read_note_value<R: Read>(mut reader: R) -> io::Result<NoteValue> {
     let mut bytes = [0u8; 8];
     reader.read_exact(&mut bytes)?;
@@ -530,7 +530,7 @@ fn read_note_value<R: Read>(mut reader: R) -> io::Result<NoteValue> {
 }
 
 /// Writes burn for OrchardZSA
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub fn write_burn<W: Write>(writer: &mut W, burn: &[(AssetBase, NoteValue)]) -> io::Result<()> {
     Vector::write(writer, burn, |w, (asset, amount)| {
         w.write_all(&asset.to_bytes())?;
@@ -565,7 +565,7 @@ pub fn write_v6_bundle<W: Write>(
 }
 
 /// Writes the Ironwood ZSA [`orchard::Bundle`] of a vZSA transaction.
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub fn write_vzsa_bundle<W: Write>(
     bundle: Option<&orchard::Bundle<Authorized, ZatBalance>>,
     mut writer: W,
@@ -650,7 +650,7 @@ pub fn write_action_without_auth<W: Write>(
     Ok(())
 }
 
-#[cfg(all(test, zcash_unstable = "nu7"))]
+#[cfg(all(test, zcash_unstable = "nuzsa"))]
 mod zsa_tests {
     use {
         super::{read_versioned_signature, write_versioned_signature},
@@ -704,7 +704,7 @@ pub mod testing {
         }
     }
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     prop_compose! {
         pub fn arb_zsa_bundle(n_actions: usize)(
             orchard_value_balance in arb_zat_balance(),
@@ -743,7 +743,7 @@ pub mod testing {
     pub fn arb_ironwood_bundle_for_version(
         v: TxVersion,
     ) -> impl Strategy<Value = Option<Bundle<Authorized, ZatBalance>>> {
-        #[cfg(zcash_unstable = "nu7")]
+        #[cfg(zcash_unstable = "nuzsa")]
         if v.supports_zsa() {
             return (1usize..100)
                 .prop_flat_map(|n| prop::option::of(arb_zsa_bundle(n)))

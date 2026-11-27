@@ -52,7 +52,7 @@ pub const TX_HEADER_SIZE: usize = 32;
 /// as defined in [ZIP 227].
 ///
 /// [ZIP 227]: https://zips.z.cash/zip-0227
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub const CREATION_COST: usize = 100;
 
 /// The minimum conventional fee computed from the standard [ZIP 317] constants. Equivalent to
@@ -79,7 +79,7 @@ pub struct FeeRule {
     grace_actions: usize,
     p2pkh_standard_input_size: usize,
     p2pkh_standard_output_size: usize,
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     creation_cost: usize,
 }
 
@@ -93,7 +93,7 @@ impl FeeRule {
             grace_actions: GRACE_ACTIONS,
             p2pkh_standard_input_size: P2PKH_STANDARD_INPUT_SIZE,
             p2pkh_standard_output_size: P2PKH_STANDARD_OUTPUT_SIZE,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             creation_cost: CREATION_COST,
         }
     }
@@ -116,7 +116,7 @@ impl FeeRule {
         grace_actions: usize,
         p2pkh_standard_input_size: usize,
         p2pkh_standard_output_size: usize,
-        #[cfg(zcash_unstable = "nu7")] creation_cost: usize,
+        #[cfg(zcash_unstable = "nuzsa")] creation_cost: usize,
     ) -> Option<Self> {
         if p2pkh_standard_input_size == 0 || p2pkh_standard_output_size == 0 {
             None
@@ -126,7 +126,7 @@ impl FeeRule {
                 grace_actions,
                 p2pkh_standard_input_size,
                 p2pkh_standard_output_size,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 creation_cost,
             })
         }
@@ -149,7 +149,7 @@ impl FeeRule {
         self.p2pkh_standard_output_size
     }
     /// Returns the ZIP 317 creation cost for Zcash Shielded Asset (ZSA) issuance.
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     pub fn creation_cost(&self) -> usize {
         self.creation_cost
     }
@@ -198,8 +198,8 @@ impl super::FeeRule for FeeRule {
         sapling_output_count: usize,
         orchard_action_count: usize,
         ironwood_action_count: usize,
-        #[cfg(zcash_unstable = "nu7")] asset_creation_count: usize,
-        #[cfg(zcash_unstable = "nu7")] total_issue_note_count: usize,
+        #[cfg(zcash_unstable = "nuzsa")] asset_creation_count: usize,
+        #[cfg(zcash_unstable = "nuzsa")] total_issue_note_count: usize,
     ) -> Result<Zatoshis, Self::Error> {
         let mut t_in_total_size: usize = 0;
         let mut unknown_p2sh_outpoints = vec![];
@@ -222,10 +222,10 @@ impl super::FeeRule for FeeRule {
 
         let ceildiv = |num: usize, den: usize| num.div_ceil(den);
 
-        #[cfg(not(zcash_unstable = "nu7"))]
+        #[cfg(not(zcash_unstable = "nuzsa"))]
         let issuance_logical_actions: usize = 0;
 
-        #[cfg(zcash_unstable = "nu7")]
+        #[cfg(zcash_unstable = "nuzsa")]
         let issuance_logical_actions: usize =
             total_issue_note_count + (self.creation_cost * asset_creation_count);
 
@@ -262,9 +262,9 @@ mod tests {
                 0,
                 orchard_action_count,
                 ironwood_action_count,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
             )
             .unwrap()

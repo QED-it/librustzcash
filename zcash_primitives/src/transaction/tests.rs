@@ -18,7 +18,7 @@ use {
     zcash_script::script,
 };
 
-#[cfg(all(test, not(zcash_unstable = "nu7")))]
+#[cfg(all(test, not(zcash_unstable = "nuzsa")))]
 use proptest::{strategy::ValueTree, test_runner::TestRunner};
 
 #[cfg(all(test, not(zcash_unstable = "nu7")))]
@@ -35,7 +35,7 @@ use {
 
 #[cfg(all(test, zcash_unstable = "nu7", feature = "zip-233"))]
 use crate::transaction::sighash_v6::v6_signature_hash;
-#[cfg(all(test, zcash_unstable = "nu7", feature = "zip-233"))]
+#[cfg(all(test, zcash_unstable = "nuzsa", feature = "zip-233"))]
 use crate::transaction::sighash_vzsa::vzsa_signature_hash;
 
 #[cfg(any(test, feature = "test-dependencies"))]
@@ -798,7 +798,7 @@ fn check_roundtrip(tx: Transaction) -> Result<(), TestCaseError> {
         txo.ironwood_bundle.as_ref().map(|v| *v.value_balance())
     );
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     if tx.issue_bundle.is_some() {
         prop_assert_eq!(tx.issue_bundle.as_ref(), txo.issue_bundle.as_ref());
     }
@@ -883,7 +883,7 @@ proptest! {
     }
 }
 
-#[cfg(all(test, zcash_unstable = "nu7"))]
+#[cfg(all(test, zcash_unstable = "nuzsa"))]
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(10))]
     #[test]
@@ -976,14 +976,14 @@ impl Authorization for TestUnauthorized {
     type SaplingAuth = sapling::bundle::Authorized;
     type OrchardAuth = orchard::bundle::Authorized;
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     type IssueAuth = orchard::issuance::Signed;
 }
 
-#[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
+#[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
 pub mod orchard_zsa_digests;
 
-#[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
+#[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
 pub mod zsa_zip_0233;
 
 #[test]
@@ -1140,7 +1140,7 @@ fn zip_0244() {
 /// The ZSA version of the `zip_0244` test.
 // TODO: drop the `ignore` once the ZSA transaction format is settled, and check the transparent
 // sighashes as `zip_0244` does once the vectors are regenerated.
-#[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
+#[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
 #[test]
 #[ignore = "The ZSA ZIP 244 vectors were generated while ZSA was v6 and must be regenerated."]
 fn zsa_zip_0244() {
@@ -1297,7 +1297,7 @@ fn zip_0233() {
 /// The fork's ZIP 233 digest test for vZSA transactions, which carry the ZSA bundle in
 /// the Ironwood slot. Upstream's `zip_0233` covers its own Ironwood v6 vectors and is separate.
 // Upstream has since removed the `zip233Amount` header field, so a regeneration is on hold.
-#[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
+#[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
 #[test]
 #[ignore = "The ZSA ZIP 233 vectors were generated while ZSA was v6 and must be regenerated."]
 fn zsa_zip_0233() {
@@ -1378,7 +1378,7 @@ fn zsa_zip_0233() {
 
 /// An absent Ironwood bundle's auth digest uses the ZSA domain in vZSA, as the txid digest and a
 /// present ZSA bundle do, and stays on the Ironwood v6 domain in v6.
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 #[test]
 fn empty_ironwood_auth_digest_domain() {
     use crate::transaction::{TransactionDigest, txid::BlockTxCommitmentDigester};

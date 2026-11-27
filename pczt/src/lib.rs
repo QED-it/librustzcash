@@ -553,7 +553,7 @@ impl Pczt {
             }
             // FIXME: vZSA replaces the Ironwood slot with an Ironwood-ZSA one, which PCZT cannot
             // build; the version parse above never yields vZSA, so this arm is defensive.
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             TxVersion::VZsa => {
                 return Err(ExtractError::UnsupportedTxVersion {
                     version: global.tx_version,
@@ -677,7 +677,7 @@ impl Authorization for EffectsOnly {
     type TransparentAuth = ::transparent::bundle::EffectsOnly;
     type SaplingAuth = ::sapling::bundle::EffectsOnly;
     type OrchardAuth = ::orchard::bundle::EffectsOnly;
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     type IssueAuth = ::orchard::issuance::EffectsOnly;
 }
 

@@ -1686,9 +1686,9 @@ pub(crate) fn select_spendable_transparent_outputs<P: consensus::Parameters>(
                     0,
                     0,
                     0,
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     0,
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     0,
                 )
                 .map_err(SqliteClientError::from)?;

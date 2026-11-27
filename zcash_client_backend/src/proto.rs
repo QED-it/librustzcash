@@ -1122,7 +1122,7 @@ impl proposal::Proposal {
                 let proposed_version = self
                     .proposed_version
                     .map(|header| {
-                        #[cfg(zcash_unstable = "nu7")]
+                        #[cfg(zcash_unstable = "nuzsa")]
                         if header == TxVersion::VZsa.header() {
                             return Ok(TxVersion::VZsa);
                         }

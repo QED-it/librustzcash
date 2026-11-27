@@ -1745,9 +1745,9 @@ where
                 sapling_output_count,
                 orchard_action_count,
                 ironwood_action_count,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
             )
             .map(|fee| (fee, None)),
@@ -1761,9 +1761,9 @@ where
                 sapling_output_count,
                 orchard_action_count,
                 ironwood_action_count,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
             )
             .map(|fee| (fee, None)),
@@ -1781,9 +1781,9 @@ where
                 sapling_output_count,
                 orchard_action_count,
                 ironwood_action_count,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
             )
             .map(|fee| (fee, None)),
@@ -1807,9 +1807,9 @@ where
                 sapling_output_count,
                 orchard_action_count,
                 ironwood_action_count,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
             )
             .and_then(|tr0_fee| {
@@ -1822,9 +1822,9 @@ where
                     0,
                     0,
                     0,
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     0,
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     0,
                 )?;
 
@@ -2225,9 +2225,9 @@ impl<DbT: InputSource> ShieldingSelector for GreedyInputSelector<DbT> {
                 orchard_action_count,
                 ironwood_action_count,
                 // FIXME: issuance is not taken into account when selecting inputs.
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 0,
             )
             // The `InputSelectorError::Change` variant is the only existing
