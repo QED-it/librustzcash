@@ -36,7 +36,7 @@ use {
 #[cfg(all(test, zcash_unstable = "nu7", feature = "zip-233"))]
 use crate::transaction::sighash_v6::v6_signature_hash;
 #[cfg(all(test, zcash_unstable = "nu7", feature = "zip-233"))]
-use crate::transaction::sighash_v7::v7_signature_hash;
+use crate::transaction::sighash_vzsa::vzsa_signature_hash;
 
 #[cfg(any(test, feature = "test-dependencies"))]
 pub mod data;
@@ -1181,7 +1181,7 @@ fn zsa_zip_0244() {
             });
 
         // Built field by field rather than through `from_parts`, which drops the Ironwood slot
-        // where a v7 transaction keeps its ZSA bundle.
+        // where a vZSA transaction keeps its ZSA bundle.
         let tdata = TransactionData {
             version: txdata.version(),
             consensus_branch_id: txdata.consensus_branch_id(),
@@ -1203,7 +1203,7 @@ fn zsa_zip_0244() {
         let (txdata, txid_parts) = to_test_txdata(&tv);
 
         assert_eq!(
-            v7_signature_hash(&txdata, &SignableInput::Shielded, &txid_parts).as_ref(),
+            vzsa_signature_hash(&txdata, &SignableInput::Shielded, &txid_parts).as_ref(),
             tv.sighash_shielded
         );
     }
@@ -1285,7 +1285,7 @@ fn zip_0233() {
     }
 }
 
-/// The fork's ZIP 233 digest test for ZSA transactions, which are v7 and carry the ZSA bundle in
+/// The fork's ZIP 233 digest test for vZSA transactions, which carry the ZSA bundle in
 /// the Ironwood slot. Upstream's `zip_0233` covers its own Ironwood v6 vectors and is separate.
 // Upstream has since removed the `zip233Amount` header field, so a regeneration is on hold.
 #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
@@ -1339,7 +1339,7 @@ fn zsa_zip_0233() {
             });
 
         // Built field by field rather than through `from_parts`, which drops the Ironwood slot
-        // where a v7 transaction keeps its ZSA bundle.
+        // where a vZSA transaction keeps its ZSA bundle.
         let tdata = TransactionData {
             version: txdata.version(),
             consensus_branch_id: txdata.consensus_branch_id(),
@@ -1361,13 +1361,13 @@ fn zsa_zip_0233() {
         let (txdata, txid_parts) = to_test_txdata(&tv);
 
         assert_eq!(
-            v7_signature_hash(&txdata, &SignableInput::Shielded, &txid_parts).as_ref(),
+            vzsa_signature_hash(&txdata, &SignableInput::Shielded, &txid_parts).as_ref(),
             tv.sighash_shielded
         );
     }
 }
 
-/// An absent Ironwood bundle's auth digest uses the ZSA domain in v7, as the txid digest and a
+/// An absent Ironwood bundle's auth digest uses the ZSA domain in vZSA, as the txid digest and a
 /// present ZSA bundle do, and stays on the Ironwood v6 domain in v6.
 #[cfg(zcash_unstable = "nu7")]
 #[test]
@@ -1379,7 +1379,7 @@ fn empty_ironwood_auth_digest_domain() {
     };
 
     assert_eq!(
-        BlockTxCommitmentDigester.digest_ironwood(TxVersion::V7, None),
+        BlockTxCommitmentDigester.digest_ironwood(TxVersion::VZsa, None),
         hash_bundle_auth_empty(ValuePool::Ironwood, OrchardTxVersion::ZSA).unwrap()
     );
     assert_eq!(

@@ -67,7 +67,7 @@ const EPHEMERAL_KEY_BYTE_SIZE: usize = size_of::<EphemeralKeyBytes>();
 /// [`write_action_without_auth`].
 ///
 // FIXME: a ZSA action is larger by the asset base in its note ciphertext, so a size budget for
-// the Ironwood slot of a v7 transaction has to be divided by a per-note-version size instead.
+// the Ironwood slot of a vZSA transaction has to be divided by a per-note-version size instead.
 ///
 /// This does not include the action's spend authorization signature or its share of the bundle's
 /// proof, both of which are encoded separately from the action descriptions (see
@@ -252,24 +252,24 @@ pub fn read_v6_bundle<R: Read>(
     read_bundle(reader, bundle_version_for_branch(consensus_branch_id, pool))
 }
 
-/// Rejects bundle versions that are not valid for the v7 transaction format, whose Ironwood slot
+/// Rejects bundle versions that are not valid for the vZSA transaction format, whose Ironwood slot
 /// always carries the ZSA bundle ([`BundleVersion::zsa`]). The version is fixed by the transaction
 /// version rather than by the consensus branch, because v6 remains valid in the same branch.
 #[cfg(zcash_unstable = "nu7")]
-fn check_v7_bundle_version(bundle_version: BundleVersion) -> io::Result<()> {
+fn check_vzsa_bundle_version(bundle_version: BundleVersion) -> io::Result<()> {
     if bundle_version == BundleVersion::zsa() {
         Ok(())
     } else {
         Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "v7 Ironwood bundles require the ZSA bundle version",
+            "vZSA Ironwood bundles require the ZSA bundle version",
         ))
     }
 }
 
-/// Reads the Ironwood ZSA [`orchard::Bundle`] of a v7 transaction.
+/// Reads the Ironwood ZSA [`orchard::Bundle`] of a vZSA transaction.
 #[cfg(zcash_unstable = "nu7")]
-pub fn read_v7_bundle<R: Read>(
+pub fn read_vzsa_bundle<R: Read>(
     mut reader: R,
 ) -> io::Result<Option<orchard::Bundle<Authorized, ZatBalance>>> {
     let num_action_groups = CompactSize::read(&mut reader)?;
@@ -277,7 +277,7 @@ pub fn read_v7_bundle<R: Read>(
         return Ok(None);
     }
 
-    // FIXME: v7 allows several action groups, but `orchard::Bundle` can hold only one until the
+    // FIXME: vZSA allows several action groups, but `orchard::Bundle` can hold only one until the
     // swaps work (QED-it/orchard PR #268) is rebased onto the flat-bundle API.
     if num_action_groups > 1 {
         return Err(io::Error::new(
@@ -564,16 +564,16 @@ pub fn write_v6_bundle<W: Write>(
     write_bundle(bundle, writer)
 }
 
-/// Writes the Ironwood ZSA [`orchard::Bundle`] of a v7 transaction.
+/// Writes the Ironwood ZSA [`orchard::Bundle`] of a vZSA transaction.
 #[cfg(zcash_unstable = "nu7")]
-pub fn write_v7_bundle<W: Write>(
+pub fn write_vzsa_bundle<W: Write>(
     bundle: Option<&orchard::Bundle<Authorized, ZatBalance>>,
     mut writer: W,
 ) -> io::Result<()> {
     if let Some(bundle) = bundle {
-        check_v7_bundle_version(bundle.bundle_version())?;
+        check_vzsa_bundle_version(bundle.bundle_version())?;
 
-        // FIXME: one action group until `orchard::Bundle` can hold several (see `read_v7_bundle`).
+        // FIXME: one action group until `orchard::Bundle` can hold several (see `read_vzsa_bundle`).
         CompactSize::write(&mut writer, 1)?;
 
         Vector::write_nonempty(&mut writer, bundle.actions(), |w, a| {
@@ -736,9 +736,9 @@ pub mod testing {
         }
     }
 
-    /// Generates Ironwood bundles for the v6 and v7 transaction formats. Unlike the Orchard v6
+    /// Generates Ironwood bundles for the v6 and vZSA transaction formats. Unlike the Orchard v6
     /// pool, the Ironwood pool permits cross-address transfers, so this exercises the Ironwood
-    /// serialization path the Orchard generator cannot. The v7 Ironwood slot always carries the
+    /// serialization path the Orchard generator cannot. The vZSA Ironwood slot always carries the
     /// ZSA bundle ([`BundleVersion::zsa`]).
     pub fn arb_ironwood_bundle_for_version(
         v: TxVersion,

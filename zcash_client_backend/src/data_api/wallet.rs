@@ -3800,8 +3800,8 @@ where
     #[cfg(feature = "orchard")]
     let orchard_outputs = transaction
         .orchard_bundle()
-        // FIXME: Ironwood actions are not mapped to sent outputs, so a v7 ZSA bundle extracted
-        // from a PCZT records none. See the FIXME in `Pczt::extract_tx_data`.
+        // FIXME: Ironwood actions are not mapped to sent outputs, so the ZSA bundle of a vZSA
+        // transaction extracted from a PCZT records none. See the FIXME in `Pczt::extract_tx_data`.
         .map(|bundle| {
             assert_eq!(bundle.actions().len(), orchard_output_info.len());
             bundle

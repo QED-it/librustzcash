@@ -73,7 +73,7 @@ fn sapling_spends_noncompact_personalization(version: TxVersion) -> &'static [u8
         }
         TxVersion::V6 => ZCASH_SAPLING_SPENDS_V6_NONCOMPACT_HASH_PERSONALIZATION,
         #[cfg(zcash_unstable = "nu7")]
-        TxVersion::V7 => ZCASH_SAPLING_SPENDS_V6_NONCOMPACT_HASH_PERSONALIZATION,
+        TxVersion::VZsa => ZCASH_SAPLING_SPENDS_V6_NONCOMPACT_HASH_PERSONALIZATION,
     }
 }
 
@@ -84,7 +84,7 @@ fn sapling_auth_personalization(version: TxVersion) -> &'static [u8; 16] {
         }
         TxVersion::V6 => ZCASH_SAPLING_V6_SIGS_HASH_PERSONALIZATION,
         #[cfg(zcash_unstable = "nu7")]
-        TxVersion::V7 => ZCASH_SAPLING_V6_SIGS_HASH_PERSONALIZATION,
+        TxVersion::VZsa => ZCASH_SAPLING_V6_SIGS_HASH_PERSONALIZATION,
     }
 }
 
@@ -93,7 +93,7 @@ fn sapling_auth_includes_anchor(version: TxVersion) -> bool {
         TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 | TxVersion::V5 => false,
         TxVersion::V6 => true,
         #[cfg(zcash_unstable = "nu7")]
-        TxVersion::V7 => true,
+        TxVersion::VZsa => true,
     }
 }
 
@@ -109,11 +109,11 @@ fn orchard_commitment_domain(version: TxVersion) -> (ValuePool, OrchardTxVersion
         }
         TxVersion::V6 => (ValuePool::Orchard, OrchardTxVersion::V6),
         #[cfg(zcash_unstable = "nu7")]
-        TxVersion::V7 => (ValuePool::Orchard, OrchardTxVersion::V6),
+        TxVersion::VZsa => (ValuePool::Orchard, OrchardTxVersion::V6),
     }
 }
 
-/// The Ironwood-slot commitment domain for a transaction version: the ZSA format in v7, the
+/// The Ironwood-slot commitment domain for a transaction version: the ZSA format in vZSA, the
 /// Ironwood v6 format otherwise.
 fn ironwood_domain(version: TxVersion) -> (ValuePool, OrchardTxVersion) {
     #[cfg(zcash_unstable = "nu7")]
@@ -194,7 +194,7 @@ pub(crate) fn hash_sapling_spends<A: sapling::bundle::Authorization>(
                 TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 | TxVersion::V5 => true,
                 TxVersion::V6 => false,
                 #[cfg(zcash_unstable = "nu7")]
-                TxVersion::V7 => false,
+                TxVersion::VZsa => false,
             };
             if write_anchor {
                 nh.write_all(&s_spend.anchor().to_repr()).unwrap();
@@ -465,9 +465,9 @@ pub(crate) fn to_hash(
     h.finalize()
 }
 
-/// Hashes the transaction component digests shared by the v6 and v7 transaction formats,
-/// returning the unfinalized state so that v7 can append its issuance digest.
-fn to_hash_v6_v7(
+/// Hashes the transaction component digests shared by the v6 and vZSA transaction formats,
+/// returning the unfinalized state so that vZSA can append its issuance digest.
+fn to_hash_v6_vzsa(
     txversion: TxVersion,
     consensus_branch_id: BranchId,
     header_digest: Blake2bHash,
@@ -523,7 +523,7 @@ pub(crate) fn to_hash_v6(
     orchard_digest: Option<Blake2bHash>,
     ironwood_digest: Option<Blake2bHash>,
 ) -> Blake2bHash {
-    to_hash_v6_v7(
+    to_hash_v6_vzsa(
         TxVersion::V6,
         consensus_branch_id,
         header_digest,
@@ -535,9 +535,9 @@ pub(crate) fn to_hash_v6(
     .finalize()
 }
 
-/// Like [`to_hash_v6`], but appends the issuance bundle digest that v7 transactions carry.
+/// Like [`to_hash_v6`], but appends the issuance bundle digest that vZSA transactions carry.
 #[cfg(zcash_unstable = "nu7")]
-pub(crate) fn to_hash_v7(
+pub(crate) fn to_hash_vzsa(
     consensus_branch_id: BranchId,
     header_digest: Blake2bHash,
     transparent_digest: Blake2bHash,
@@ -546,8 +546,8 @@ pub(crate) fn to_hash_v7(
     ironwood_digest: Option<Blake2bHash>,
     issue_digest: Option<Blake2bHash>,
 ) -> Blake2bHash {
-    let mut h = to_hash_v6_v7(
-        TxVersion::V7,
+    let mut h = to_hash_v6_vzsa(
+        TxVersion::VZsa,
         consensus_branch_id,
         header_digest,
         transparent_digest,
@@ -579,7 +579,7 @@ pub fn to_txid(
 
     #[cfg(zcash_unstable = "nu7")]
     if txversion.has_orchard_zsa() {
-        let txid_digest = to_hash_v7(
+        let txid_digest = to_hash_vzsa(
             consensus_branch_id,
             digests.header_digest,
             transparent_digest,

@@ -8998,12 +8998,12 @@ where
     // A version 7 request survives the same round-trip.
     #[cfg(zcash_unstable = "nu7")]
     {
-        let mut v7_proto = crate::proto::proposal::Proposal::from_standard_proposal(&proposal);
-        v7_proto.proposed_version = Some(TxVersion::V7.header());
-        let decoded_v7 = v7_proto
+        let mut vzsa_proto = crate::proto::proposal::Proposal::from_standard_proposal(&proposal);
+        vzsa_proto.proposed_version = Some(TxVersion::VZsa.header());
+        let decoded_vzsa = vzsa_proto
             .try_into_standard_proposal(&network, st.wallet())
             .expect("a proposal that requests version 7 decodes");
-        assert_eq!(decoded_v7.proposed_version(), Some(TxVersion::V7));
+        assert_eq!(decoded_vzsa.proposed_version(), Some(TxVersion::VZsa));
     }
 
     // A proposal serialized without the field (as an older serializer produced) decodes with no

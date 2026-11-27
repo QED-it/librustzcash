@@ -284,7 +284,7 @@ pub fn decrypt_transaction<'a, P: consensus::Parameters, AccountId: Copy>(
         .ironwood_bundle()
         .iter()
         .flat_map(|bundle| {
-            // In a v7 transaction the Ironwood slot carries a ZSA bundle, whose notes use the
+            // In a vZSA transaction the Ironwood slot carries a ZSA bundle, whose notes use the
             // ZSA encryption domain rather than the Ironwood one.
             // Each instantiation has its own opaque iterator type, so collect to a common one.
             #[cfg(zcash_unstable = "nu7")]

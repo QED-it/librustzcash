@@ -449,7 +449,7 @@ impl BuildConfig {
     }
 }
 
-/// The [`orchard::bundle::BundleVersion`] of the Ironwood slot for a transaction version: the ZSA bundle in v7,
+/// The [`orchard::bundle::BundleVersion`] of the Ironwood slot for a transaction version: the ZSA bundle in vZSA,
 /// the plain Ironwood bundle otherwise.
 fn ironwood_bundle_version(version: TxVersion) -> orchard::bundle::BundleVersion {
     #[cfg(zcash_unstable = "nu7")]
@@ -994,7 +994,7 @@ impl<P, U> Builder<P, U> {
                 ));
             }
 
-            // The v7 Ironwood slot carries the ZSA bundle, so a version that requires another
+            // The vZSA Ironwood slot carries the ZSA bundle, so a version that requires another
             // bundle version cannot take over a slot that is already in use.
             #[cfg(zcash_unstable = "nu7")]
             if ironwood_bundle_version(version) != ironwood_bundle_version(self.tx_version)
@@ -1008,7 +1008,7 @@ impl<P, U> Builder<P, U> {
             }
         }
 
-        // The issuance bundle is carried by the v7 format alone.
+        // The issuance bundle is carried by the vZSA format alone.
         #[cfg(zcash_unstable = "nu7")]
         if self.issuance_builder.is_some() && !version.has_orchard_zsa() {
             return Err(Error::TargetIncompatible(
@@ -1018,9 +1018,9 @@ impl<P, U> Builder<P, U> {
             ));
         }
 
-        // FIXME: temporary, v7 would lose this amount. Drop at the sync, see `has_zip233`.
+        // FIXME: temporary, vZSA would lose this amount. Drop at the sync, see `has_zip233`.
         #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
-        if version == TxVersion::V7 && self.zip233_amount != Zatoshis::ZERO {
+        if version == TxVersion::VZsa && self.zip233_amount != Zatoshis::ZERO {
             return Err(Error::TargetIncompatible(
                 self.consensus_branch_id,
                 version,
@@ -1243,7 +1243,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     /// Adds a Burn action to the transaction.
     ///
     /// Burning is a ZSA feature, so it targets the Ironwood slot, which carries the ZSA bundle in
-    /// a v7 transaction.
+    /// a vZSA transaction.
     #[cfg(zcash_unstable = "nu7")]
     pub fn add_burn<FE>(&mut self, value: u64, asset: AssetBase) -> Result<(), Error<FE>> {
         if !self.tx_version.has_orchard_zsa() {
@@ -1363,7 +1363,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     /// Adds an Ironwood note to be spent in this bundle.
     ///
     /// The note must use the plaintext version of the transaction's Ironwood slot:
-    /// [`orchard::note::NoteVersion::ZSA`] in a v7 transaction, and
+    /// [`orchard::note::NoteVersion::ZSA`] in a vZSA transaction, and
     /// [`orchard::note::NoteVersion::V3`] otherwise.
     ///
     /// Returns an error if the given note has an unsupported version, or if
@@ -1375,7 +1375,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
         note: orchard::Note,
         merkle_path: orchard::tree::MerklePath,
     ) -> Result<(), Error<FE>> {
-        // In a v7 transaction the Ironwood slot carries ZSA notes instead of Ironwood v3 ones.
+        // In a vZSA transaction the Ironwood slot carries ZSA notes instead of Ironwood v3 ones.
         let expected_version = if self.tx_version.has_orchard_zsa() {
             orchard::note::NoteVersion::ZSA
         } else {
@@ -1400,9 +1400,9 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     /// Adds an Ironwood recipient to the transaction.
     ///
     /// The note uses the plaintext version of the transaction's Ironwood slot:
-    /// [`orchard::note::NoteVersion::ZSA`] in a v7 transaction, and
+    /// [`orchard::note::NoteVersion::ZSA`] in a vZSA transaction, and
     /// [`orchard::note::NoteVersion::V3`] otherwise. A non-ZEC `asset` is therefore
-    /// accepted only by a v7 transaction.
+    /// accepted only by a vZSA transaction.
     // FIXME: `value` is `Zatoshis`, so a non-ZEC asset is capped at MAX_MONEY, while ZIP 227 caps
     // an asset's total supply at 2^64 - 1. Take the wider value in a separate
     // `add_ironwood_output_zsa`, which also returns this method to upstream's ZEC-only shape.
@@ -2024,7 +2024,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
         let ironwood_bundle = unauthed_tx
             .ironwood_bundle
             .map(|b| {
-                // In a v7 transaction the Ironwood slot carries the ZSA bundle, which is proved
+                // In a vZSA transaction the Ironwood slot carries the ZSA bundle, which is proved
                 // under the ZSA circuit rather than the branch's Orchard circuit.
                 #[cfg(all(zcash_unstable = "nu7", feature = "std"))]
                 let proving_key = cached_orchard_proving_key(
@@ -2183,7 +2183,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
 }
 
 /// The nullifier that seeds issuance note randomness: the first action of the ZSA bundle, which
-/// a v7 transaction carries in its Ironwood slot.
+/// a vZSA transaction carries in its Ironwood slot.
 #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
 fn first_nullifier<A: orchard::bundle::Authorization>(
     ironwood_bundle: &Option<orchard::Bundle<A, ZatBalance>>,
@@ -2777,7 +2777,7 @@ mod tests {
         );
     }
 
-    /// The v7 Ironwood slot carries the ZSA bundle, so a lower version proposed after an
+    /// The vZSA Ironwood slot carries the ZSA bundle, so a lower version proposed after an
     /// Ironwood output has been added must be refused rather than pair the two.
     #[test]
     #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
@@ -2818,8 +2818,8 @@ mod tests {
 
     /// An empty builder taken through any pair of proposals must keep an Ironwood slot whose
     /// bundle version matches the final transaction version. Orchard's builder doesn't report
-    /// its bundle version, so the test tells them apart with a burn, which only the v7 ZSA
-    /// bundle accepts.
+    /// its bundle version, so the test tells them apart with a burn, which only the ZSA bundle of
+    /// vZSA accepts.
     #[test]
     #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
     fn propose_version_rebuilds_the_ironwood_slot_for_every_pair() {
@@ -2829,7 +2829,7 @@ mod tests {
         let cases = [
             (TxVersion::V5, false),
             (TxVersion::V6, false),
-            (TxVersion::V7, true),
+            (TxVersion::VZsa, true),
         ];
 
         for (from, _) in cases {
@@ -3943,11 +3943,11 @@ mod tests {
         );
     }
 
-    /// A v7 transaction can move a custom asset: the ZSA note is spent from and paid back into
+    /// A vZSA transaction can move a custom asset: the ZSA note is spent from and paid back into
     /// the Ironwood slot, while a separate ZEC note covers the fee.
     #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
     #[test]
-    fn transfer_custom_asset_in_v7() {
+    fn transfer_custom_asset_in_vzsa() {
         use rand_core::RngCore;
 
         const ZEC_NOTE_VALUE: u64 = 10_000_000;
@@ -4101,7 +4101,7 @@ mod tests {
     /// from that slot and recorded in the bundle's burn list, while a ZEC note covers the fee.
     #[cfg(all(feature = "circuits", zcash_unstable = "nu7"))]
     #[test]
-    fn burn_custom_asset_in_v7() {
+    fn burn_custom_asset_in_vzsa() {
         use rand_core::RngCore;
 
         const ZEC_NOTE_VALUE: u64 = 10_000_000;

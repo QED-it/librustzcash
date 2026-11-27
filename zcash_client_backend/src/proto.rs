@@ -1123,8 +1123,8 @@ impl proposal::Proposal {
                     .proposed_version
                     .map(|header| {
                         #[cfg(zcash_unstable = "nu7")]
-                        if header == TxVersion::V7.header() {
-                            return Ok(TxVersion::V7);
+                        if header == TxVersion::VZsa.header() {
+                            return Ok(TxVersion::VZsa);
                         }
 
                         if header == TxVersion::V5.header() {

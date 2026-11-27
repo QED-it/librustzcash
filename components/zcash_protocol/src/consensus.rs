@@ -818,7 +818,7 @@ impl From<BranchId> for u32 {
             BranchId::Nu6_2 => 0x5437_f330,
             BranchId::Nu6_3 => 0x37a5_165b,
             // FIXME: a placeholder for the NuZSA branch ID, which is not assigned yet. It enters
-            // every v7 transaction header and its sighash, so test vectors must be regenerated
+            // every vZSA transaction header and its sighash, so test vectors must be regenerated
             // when it changes.
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => 0x7719_0ad8,
