@@ -976,6 +976,26 @@ impl<P, U> Builder<P, U> {
             ));
         }
 
+        // A required Orchard bundle is built even when empty, so it needs the slot too.
+        #[cfg(zcash_unstable = "nuzsa")]
+        if !orchard_available
+            && self.orchard_builder.as_ref().is_some_and(|b| {
+                matches!(
+                    b.bundle_type(),
+                    orchard::builder::BundleType::Transactional {
+                        bundle_required: true,
+                        ..
+                    }
+                )
+            })
+        {
+            return Err(Error::TargetIncompatible(
+                self.consensus_branch_id,
+                version,
+                Some(PoolType::ORCHARD),
+            ));
+        }
+
         {
             // Ironwood is available only when the target version carries an Ironwood bundle
             // (V6) and the consensus branch is one in which Ironwood is active.
