@@ -32,7 +32,6 @@ use zcash_protocol::value::Zatoshis;
 use {
     crate::sighash_versioning::issue_sighash_kind_to_info,
     crate::transaction::TRANSPARENT_SIGHASH_INFO_V0,
-    crate::transaction::components::sapling::SAPLING_SIGHASH_INFO_V0,
     ::orchard::issuance::{IssueBundle, Signed},
     zcash_encoding::Vector,
 };
@@ -517,7 +516,7 @@ pub(crate) fn to_hash_v6(
 }
 
 /// Like [`to_hash_v6`], but with the ZSA Ironwood domain and the issuance bundle digest that
-/// vZSA transactions carry.
+/// vZSA transactions carry. The Sapling and Orchard digests are omitted while vZSA has no such slot.
 #[cfg(zcash_unstable = "nuzsa")]
 pub(crate) fn to_hash_vzsa(
     consensus_branch_id: BranchId,
@@ -537,22 +536,26 @@ pub(crate) fn to_hash_vzsa(
     let mut h = hasher(&personal);
     h.write_all(header_digest.as_bytes()).unwrap();
     h.write_all(transparent_digest.as_bytes()).unwrap();
-    h.write_all(
-        sapling_digest
-            .unwrap_or_else(hash_sapling_txid_empty)
-            .as_bytes(),
-    )
-    .unwrap();
-    h.write_all(
-        orchard_digest
-            .unwrap_or_else(|| {
-                let (value_pool, tx_version) = orchard_commitment_domain(TxVersion::VZsa);
-                orchard::commitments::hash_bundle_txid_empty(value_pool, tx_version)
-                    .expect("empty Orchard bundle txid commitment is valid for its tx format")
-            })
-            .as_bytes(),
-    )
-    .unwrap();
+    if TxVersion::VZsa.has_sapling() {
+        h.write_all(
+            sapling_digest
+                .unwrap_or_else(hash_sapling_txid_empty)
+                .as_bytes(),
+        )
+        .unwrap();
+    }
+    if TxVersion::VZsa.has_orchard() {
+        h.write_all(
+            orchard_digest
+                .unwrap_or_else(|| {
+                    let (value_pool, tx_version) = orchard_commitment_domain(TxVersion::VZsa);
+                    orchard::commitments::hash_bundle_txid_empty(value_pool, tx_version)
+                        .expect("empty Orchard bundle txid commitment is valid for its tx format")
+                })
+                .as_bytes(),
+        )
+        .unwrap();
+    }
     h.write_all(
         ironwood_digest
             .unwrap_or_else(|| {
@@ -683,10 +686,6 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
             }
 
             for spend in bundle.shielded_spends() {
-                #[cfg(zcash_unstable = "nuzsa")]
-                if version.supports_zsa() {
-                    Vector::write(&mut h, &SAPLING_SIGHASH_INFO_V0, |w, b| w.write_u8(*b)).unwrap();
-                }
                 h.write_all(&<[u8; 64]>::from(*spend.spend_auth_sig()))
                     .unwrap();
             }
@@ -695,10 +694,6 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
                 h.write_all(output.zkproof()).unwrap();
             }
 
-            #[cfg(zcash_unstable = "nuzsa")]
-            if version.supports_zsa() {
-                Vector::write(&mut h, &SAPLING_SIGHASH_INFO_V0, |w, b| w.write_u8(*b)).unwrap();
-            }
             h.write_all(&<[u8; 64]>::from(bundle.authorization().binding_sig))
                 .unwrap();
 
@@ -767,6 +762,18 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
         #[cfg(zcash_unstable = "nuzsa")] issue_digest: Self::IssueDigest,
     ) -> Self::Digest {
         let (_txversion, consensus_branch_id) = tx_context;
+        #[cfg(zcash_unstable = "nuzsa")]
+        if _txversion.supports_zsa() {
+            return combine_auth_vzsa(
+                consensus_branch_id,
+                transparent_digest,
+                sapling_digest,
+                orchard_digest,
+                ironwood_digest,
+                issue_digest,
+            );
+        }
+
         let mut personal = [0; 16];
         personal[..12].copy_from_slice(ZCASH_AUTH_PERSONALIZATION_PREFIX);
         (&mut personal[12..])
@@ -782,11 +789,37 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
             h.write_all(ironwood_digest.as_bytes()).unwrap();
         }
 
-        #[cfg(zcash_unstable = "nuzsa")]
-        if _txversion.supports_zsa() {
-            h.write_all(issue_digest.as_bytes()).unwrap();
-        }
-
         h.finalize()
     }
+}
+
+/// Combines the authorizing data digests of a vZSA transaction, adding the issuance digest to
+/// those of v6. The Sapling and Orchard digests are omitted while vZSA has no such slot.
+#[cfg(zcash_unstable = "nuzsa")]
+fn combine_auth_vzsa(
+    consensus_branch_id: BranchId,
+    transparent_digest: Blake2bHash,
+    sapling_digest: Blake2bHash,
+    orchard_digest: Blake2bHash,
+    ironwood_digest: Blake2bHash,
+    issue_digest: Blake2bHash,
+) -> Blake2bHash {
+    let mut personal = [0; 16];
+    personal[..12].copy_from_slice(ZCASH_AUTH_PERSONALIZATION_PREFIX);
+    (&mut personal[12..])
+        .write_u32_le(consensus_branch_id.into())
+        .unwrap();
+
+    let mut h = hasher(&personal);
+    h.write_all(transparent_digest.as_bytes()).unwrap();
+    if TxVersion::VZsa.has_sapling() {
+        h.write_all(sapling_digest.as_bytes()).unwrap();
+    }
+    if TxVersion::VZsa.has_orchard() {
+        h.write_all(orchard_digest.as_bytes()).unwrap();
+    }
+    h.write_all(ironwood_digest.as_bytes()).unwrap();
+    h.write_all(issue_digest.as_bytes()).unwrap();
+
+    h.finalize()
 }
