@@ -1146,11 +1146,8 @@ fn zip_0244() {
 }
 
 /// The ZSA version of the `zip_0244` test.
-// TODO: drop the `ignore` once the ZSA transaction format is settled, and check the transparent
-// sighashes as `zip_0244` does once the vectors are regenerated.
 #[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
 #[test]
-#[ignore = "The ZSA ZIP 244 vectors were generated while ZSA was v6 and must be regenerated."]
 fn zsa_zip_0244() {
     fn to_test_txdata(
         tv: &self::data::zip_0244::TestVector,
