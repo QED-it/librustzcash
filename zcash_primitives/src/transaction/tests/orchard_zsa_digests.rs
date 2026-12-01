@@ -1,9 +1,5 @@
-//! The fork's ZIP 246 digest vectors for ZSA transactions, including the ZIP 233 changes to the
-//! transaction format. They are checked by the `zsa_zip_0244` test.
-
-// FIXME: these vectors were generated while ZSA was transaction v6, so they do not parse as
-// vZSA transactions. Regenerating them from QED-it/zcash-test-vectors waits for the decision on which
-// transaction format and version ZSA targets, so `zsa_zip_0244` is ignored for now.
+//! The fork's digest vectors for ZSA transactions.
+//! They are checked by the `zsa_tx_format_and_digests` test.
 
 use alloc::vec::Vec;
 

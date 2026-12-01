@@ -1148,7 +1148,7 @@ fn zip_0244() {
 /// The ZSA version of the `zip_0244` test.
 #[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
 #[test]
-fn zsa_zip_0244() {
+fn zsa_tx_format_and_digests() {
     fn to_test_txdata(
         tv: &self::data::zip_0244::TestVector,
     ) -> (TransactionData<TestUnauthorized>, TxDigests<Blake2bHash>) {
