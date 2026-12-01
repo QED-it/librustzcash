@@ -1146,7 +1146,7 @@ fn zip_0244() {
 }
 
 /// The ZSA version of the `zip_0244` test.
-#[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
+#[cfg(zcash_unstable = "nuzsa")]
 #[test]
 fn zsa_tx_format_and_digests() {
     fn to_test_txdata(
@@ -1201,6 +1201,7 @@ fn zsa_tx_format_and_digests() {
             consensus_branch_id: txdata.consensus_branch_id(),
             lock_time: txdata.lock_time(),
             expiry_height: txdata.expiry_height(),
+            #[cfg(feature = "zip-233")]
             zip233_amount: txdata.zip233_amount,
             transparent_bundle: test_bundle,
             sprout_bundle: None,
