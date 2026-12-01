@@ -813,17 +813,17 @@ impl<A: Authorization> TransactionData<A> {
             .map_or(ZatBalance::zero(), |b| *b.value_balance())
     }
 
-    /// Returns an error if a Sapling or Orchard bundle is present while the vZSA format has no
-    /// slot for it.
+    /// Returns an error if a Sapling or Orchard bundle is present, as the vZSA format has no slot
+    /// for it.
     #[cfg(zcash_unstable = "nuzsa")]
     fn check_vzsa_slots(&self) -> io::Result<()> {
-        if self.sapling_bundle.is_some() && !self.version.has_sapling() {
+        if self.sapling_bundle.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Sapling components cannot be present in the vZSA transaction format.",
             ));
         }
-        if self.orchard_bundle.is_some() && !self.version.has_orchard() {
+        if self.orchard_bundle.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Orchard components cannot be present in the vZSA transaction format.",
@@ -1120,29 +1120,13 @@ impl Transaction {
         Ok(Self::from_data_v6(data))
     }
 
-    /// Reads a vZSA transaction, whose Ironwood slot carries the ZSA bundle. The Sapling and
-    /// Orchard slots are read only if [`TxVersion::has_sapling`] and [`TxVersion::has_orchard`]
-    /// allow them.
+    /// Reads a vZSA transaction, whose Ironwood slot carries the ZSA bundle.
     #[cfg(zcash_unstable = "nuzsa")]
     fn read_vzsa<R: Read>(mut reader: R, version: TxVersion) -> io::Result<Self> {
         let (consensus_branch_id, lock_time, expiry_height) =
             Self::read_header_fragment(&mut reader)?;
 
         let transparent_bundle = Self::read_transparent_vzsa(&mut reader)?;
-        let sapling_bundle = if version.has_sapling() {
-            sapling_serialization::read_v5_bundle(&mut reader)?
-        } else {
-            None
-        };
-        let orchard_bundle = if version.has_orchard() {
-            orchard_serialization::read_v6_bundle(
-                &mut reader,
-                consensus_branch_id,
-                orchard::ValuePool::Orchard,
-            )?
-        } else {
-            None
-        };
         let ironwood_bundle = orchard_serialization::read_vzsa_bundle(&mut reader)?;
         let issue_bundle = issuance::read_bundle(&mut reader)?;
 
@@ -1155,8 +1139,8 @@ impl Transaction {
             zip233_amount: Zatoshis::ZERO,
             transparent_bundle,
             sprout_bundle: None,
-            sapling_bundle,
-            orchard_bundle,
+            sapling_bundle: None,
+            orchard_bundle: None,
             ironwood_bundle,
             issue_bundle,
         };
@@ -1324,9 +1308,7 @@ impl Transaction {
         Ok(())
     }
 
-    /// Writes a vZSA transaction, whose Ironwood slot carries the ZSA bundle. The Sapling and
-    /// Orchard slots are written only if [`TxVersion::has_sapling`] and
-    /// [`TxVersion::has_orchard`] allow them.
+    /// Writes a vZSA transaction, whose Ironwood slot carries the ZSA bundle.
     #[cfg(zcash_unstable = "nuzsa")]
     pub fn write_vzsa<W: Write>(&self, mut writer: W) -> io::Result<()> {
         if self.sprout_bundle.is_some() {
@@ -1339,12 +1321,6 @@ impl Transaction {
         self.write_vzsa_header(&mut writer)?;
 
         self.write_transparent_vzsa(&mut writer)?;
-        if self.version.has_sapling() {
-            self.write_v5_sapling(&mut writer)?;
-        }
-        if self.version.has_orchard() {
-            orchard_serialization::write_v6_bundle(self.orchard_bundle.as_ref(), &mut writer)?;
-        }
         orchard_serialization::write_vzsa_bundle(self.ironwood_bundle.as_ref(), &mut writer)?;
         issuance::write_bundle(self.issue_bundle.as_ref(), &mut writer)?;
 

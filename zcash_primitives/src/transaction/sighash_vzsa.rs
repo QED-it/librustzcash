@@ -31,8 +31,6 @@ pub fn vzsa_signature_hash<
                 .zip(txid_parts.transparent_digests.as_ref()),
             signable_input,
         ),
-        txid_parts.sapling_digest,
-        txid_parts.orchard_digest,
         txid_parts.ironwood_digest,
         txid_parts.issue_digest,
     )
