@@ -14,10 +14,12 @@ use {
     alloc::vec::Vec,
     blake2b_simd::Hash as Blake2bHash,
     core::ops::Deref,
-    proptest::{strategy::ValueTree, test_runner::TestRunner},
     zcash_protocol::{consensus::BranchId, value::Zatoshis},
     zcash_script::script,
 };
+
+#[cfg(all(test, any(not(zcash_unstable = "nu7"), zcash_unstable = "nuzsa")))]
+use proptest::{strategy::ValueTree, test_runner::TestRunner};
 
 #[cfg(all(test, not(zcash_unstable = "nu7")))]
 use {
