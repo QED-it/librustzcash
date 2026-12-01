@@ -988,7 +988,7 @@ impl Authorization for TestUnauthorized {
     type IssueAuth = orchard::issuance::Signed;
 }
 
-#[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
+#[cfg(zcash_unstable = "nuzsa")]
 pub mod orchard_zsa_digests;
 
 #[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
