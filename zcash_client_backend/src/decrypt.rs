@@ -16,7 +16,7 @@ use zip32::Scope;
 
 use crate::data_api::DecryptedTransaction;
 
-#[cfg(all(feature = "orchard", zcash_unstable = "nu7"))]
+#[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
 use orchard::note_encryption::ZSAVersion;
 #[cfg(feature = "orchard")]
 use orchard::note_encryption::{
@@ -284,10 +284,10 @@ pub fn decrypt_transaction<'a, P: consensus::Parameters, AccountId: Copy>(
         .ironwood_bundle()
         .iter()
         .flat_map(|bundle| {
-            // In a v7 transaction the Ironwood slot carries a ZSA bundle, whose notes use the
+            // In a vZSA transaction the Ironwood slot carries a ZSA bundle, whose notes use the
             // ZSA encryption domain rather than the Ironwood one.
             // Each instantiation has its own opaque iterator type, so collect to a common one.
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             if bundle.bundle_version() == orchard::bundle::BundleVersion::zsa() {
                 return decrypt_orchard_protocol_bundle::<ZSAVersion, _>(
                     ufvks,

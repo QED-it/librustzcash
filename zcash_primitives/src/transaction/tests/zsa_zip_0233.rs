@@ -3,8 +3,8 @@
 //! Upstream's `data::zip_0233` vectors describe Ironwood (ZIP 229) v6 transactions and are a
 //! separate set; these are ours.
 
-// FIXME: these vectors were generated while ZSA was transaction v6, so they no longer parse now
-// that ZSA is v7. Regenerating them from QED-it/zcash-test-vectors is on hold, because upstream has
+// FIXME: these vectors were generated while ZSA was transaction v6, so they do not parse as
+// vZSA transactions. Regenerating them from QED-it/zcash-test-vectors is on hold, because upstream has
 // removed the `zip233Amount` header field that they cover, so `zsa_zip_0233` is ignored for now.
 
 use alloc::vec::Vec;

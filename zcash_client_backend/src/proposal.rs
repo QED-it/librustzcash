@@ -1452,7 +1452,7 @@ fn orchard_style_bundle_bytes(
     let dummy_count = outputs + dummy_outputs;
     let num_actions = default_count.max(dummy_count);
     if num_actions > 0 {
-        // FIXME: a ZSA bundle in the Ironwood slot of a v7 transaction is proved under the ZSA
+        // FIXME: a ZSA bundle in the Ironwood slot of a vZSA transaction is proved under the ZSA
         // circuit, whose proof is larger, so this under-counts such a bundle.
         ORCHARD_BUNDLE_OVERHEAD
             + Proof::expected_proof_size(

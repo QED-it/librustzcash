@@ -417,7 +417,7 @@ mod tests {
                 &prover,
                 #[allow(deprecated)]
                 &fixed::FeeRule::non_standard(Zatoshis::ZERO),
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 |_| false,
             )
             .unwrap();

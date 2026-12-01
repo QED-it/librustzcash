@@ -536,9 +536,9 @@ where
             sapling_output_count(0)?,
             orchard_action_count(0)?,
             ironwood_action_count(OutputManifest::ZERO)?,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             0,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             0,
         )
         .map_err(|fee_error| ChangeError::StrategyError(E::from(fee_error)))?;
@@ -669,9 +669,9 @@ where
                         sapling_output_count(target_change_counts.sapling())?,
                         orchard_action_count(target_change_counts.orchard())?,
                         ironwood_action_count(target_change_counts)?,
-                        #[cfg(zcash_unstable = "nu7")]
+                        #[cfg(zcash_unstable = "nuzsa")]
                         0,
-                        #[cfg(zcash_unstable = "nu7")]
+                        #[cfg(zcash_unstable = "nuzsa")]
                         0,
                     )
                     .map_err(|fee_error| ChangeError::StrategyError(E::from(fee_error)))?,
@@ -718,9 +718,9 @@ where
                             0
                         })?,
                         ironwood_action_count(OutputManifest::for_pool(change_pool, split_count))?,
-                        #[cfg(zcash_unstable = "nu7")]
+                        #[cfg(zcash_unstable = "nuzsa")]
                         0,
-                        #[cfg(zcash_unstable = "nu7")]
+                        #[cfg(zcash_unstable = "nuzsa")]
                         0,
                     )
                     .map_err(|fee_error| ChangeError::StrategyError(E::from(fee_error)))?

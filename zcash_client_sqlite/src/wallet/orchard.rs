@@ -2311,7 +2311,7 @@ pub(crate) mod tests {
                     None,
                     external_recipient,
                     Zatoshis::const_from_u64(90_000),
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     ::orchard::note::AssetBase::zatoshi(),
                     MemoBytes::empty(),
                 )
@@ -2321,7 +2321,7 @@ pub(crate) mod tests {
                     &TransparentSigningSet::new(),
                     &[],
                     &[orchard_sak],
-                    #[cfg(zcash_unstable = "nu7")]
+                    #[cfg(zcash_unstable = "nuzsa")]
                     |_| false,
                     OsRng,
                 )

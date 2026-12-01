@@ -322,6 +322,8 @@ mod tests {
                 nu6_3: Some(activation),
                 #[cfg(zcash_unstable = "nu7")]
                 nu7: None,
+                #[cfg(zcash_unstable = "nuzsa")]
+                nu_zsa: None,
             },
         }
         .up(&tx)

@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use orchard::sighash_kind::OrchardSighashKind;
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 use orchard::issuance::sighash_kind::IssueSighashKind;
 
 /// Orchard `SighashInfo` for V0:
@@ -23,7 +23,7 @@ pub(crate) fn orchard_sighash_kind_to_info(kind: &OrchardSighashKind) -> Vec<u8>
 
 /// Parses an Orchard sighash info encoding and returns the corresponding
 /// [`OrchardSighashKind`], if the encoding is recognized.
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub(crate) fn orchard_sighash_kind_from_info(bytes: &[u8]) -> Option<OrchardSighashKind> {
     match bytes {
         // V0 version without associated data
@@ -34,12 +34,12 @@ pub(crate) fn orchard_sighash_kind_from_info(bytes: &[u8]) -> Option<OrchardSigh
 
 /// Issuance `SighashInfo` for V0:
 /// sighashInfo = (\[sighashVersion\] || associatedData) = (\[0\] || [])
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 const ISSUE_SIGHASH_INFO_V0: [u8; 1] = [0];
 
 /// Returns the Issuance sighash info encoding corresponding to the given
 /// [`IssueSighashKind`].
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub(crate) fn issue_sighash_kind_to_info(kind: &IssueSighashKind) -> Vec<u8> {
     match kind {
         IssueSighashKind::AllEffecting => ISSUE_SIGHASH_INFO_V0.to_vec(),
@@ -48,7 +48,7 @@ pub(crate) fn issue_sighash_kind_to_info(kind: &IssueSighashKind) -> Vec<u8> {
 
 /// Parses an Issuance sighash info encoding and returns the corresponding
 /// [`IssueSighashKind`], if the encoding is recognized.
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub(crate) fn issue_sighash_kind_from_info(bytes: &[u8]) -> Option<IssueSighashKind> {
     match bytes {
         // V0 version without associated data
@@ -57,7 +57,7 @@ pub(crate) fn issue_sighash_kind_from_info(bytes: &[u8]) -> Option<IssueSighashK
     }
 }
 
-#[cfg(all(test, zcash_unstable = "nu7"))]
+#[cfg(all(test, zcash_unstable = "nuzsa"))]
 mod tests {
     use super::*;
 

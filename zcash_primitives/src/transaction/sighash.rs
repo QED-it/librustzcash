@@ -8,8 +8,8 @@ use ::sapling::bundle::GrothProofBytes;
 
 use super::sighash_v6::v6_signature_hash;
 
-#[cfg(zcash_unstable = "nu7")]
-use super::sighash_v7::v7_signature_hash;
+#[cfg(zcash_unstable = "nuzsa")]
+use super::sighash_vzsa::vzsa_signature_hash;
 
 pub enum SignableInput<'a> {
     Shielded,
@@ -55,7 +55,7 @@ pub fn signature_hash<
 
         TxVersion::V6 => v6_signature_hash(tx, signable_input, txid_parts),
 
-        #[cfg(zcash_unstable = "nu7")]
-        TxVersion::V7 => v7_signature_hash(tx, signable_input, txid_parts),
+        #[cfg(zcash_unstable = "nuzsa")]
+        TxVersion::VZsa => vzsa_signature_hash(tx, signable_input, txid_parts),
     })
 }

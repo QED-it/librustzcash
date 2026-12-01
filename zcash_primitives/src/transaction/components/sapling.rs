@@ -25,7 +25,7 @@ use zcash_protocol::{
 use super::GROTH_PROOF_SIZE;
 use crate::transaction::Transaction;
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 use {
     crate::encoding::{ReadBytesExt, WriteBytesExt},
     redjubjub::SigType,
@@ -33,7 +33,7 @@ use {
 
 /// Sapling `SighashInfo` for V0:
 /// sighashInfo = (\[sighashVersion\] || associatedData) = (\[0\] || [])
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub(crate) const SAPLING_SIGHASH_INFO_V0: [u8; 1] = [0];
 
 /// The size in bytes of a Sapling spend description in its v4 (pre-NU5) serialized form, as
@@ -225,7 +225,7 @@ fn read_spend_auth_sig<R: Read>(mut reader: R) -> io::Result<redjubjub::Signatur
     Ok(redjubjub::Signature::from(sig))
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn read_versioned_signature<R: Read, T: SigType>(
     mut reader: R,
 ) -> io::Result<redjubjub::Signature<T>> {
@@ -242,7 +242,7 @@ fn read_versioned_signature<R: Read, T: SigType>(
     Ok(redjubjub::Signature::from(signature_bytes))
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn write_versioned_signature<W: Write, T: SigType>(
     mut writer: W,
     sig: &redjubjub::Signature<T>,
@@ -540,9 +540,9 @@ pub(crate) fn read_v5_bundle<R: Read>(
     }))
 }
 
-/// Reads a [`Bundle`] from a v7 transaction format.
-#[cfg(zcash_unstable = "nu7")]
-pub(crate) fn read_v7_bundle<R: Read>(
+/// Reads a [`Bundle`] from a vZSA transaction format.
+#[cfg(zcash_unstable = "nuzsa")]
+pub(crate) fn read_vzsa_bundle<R: Read>(
     mut reader: R,
 ) -> io::Result<Option<Bundle<Authorized, ZatBalance>>> {
     let sd_v5s = Vector::read(&mut reader, read_spend_v5)?;
@@ -647,9 +647,9 @@ pub(crate) fn write_v5_bundle<W: Write>(
     Ok(())
 }
 
-/// Writes a [`Bundle`] in the v7 transaction format.
-#[cfg(zcash_unstable = "nu7")]
-pub(crate) fn write_v7_bundle<W: Write>(
+/// Writes a [`Bundle`] in the vZSA transaction format.
+#[cfg(zcash_unstable = "nuzsa")]
+pub(crate) fn write_vzsa_bundle<W: Write>(
     mut writer: W,
     sapling_bundle: Option<&Bundle<Authorized, ZatBalance>>,
 ) -> io::Result<()> {

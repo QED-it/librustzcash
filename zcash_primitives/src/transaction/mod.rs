@@ -6,8 +6,8 @@ pub mod sighash;
 pub mod sighash_v4;
 pub mod sighash_v5;
 pub mod sighash_v6;
-#[cfg(zcash_unstable = "nu7")]
-pub mod sighash_v7;
+#[cfg(zcash_unstable = "nuzsa")]
+pub mod sighash_vzsa;
 
 pub mod txid;
 
@@ -49,18 +49,18 @@ use zcash_protocol::constants::{
 
 use zcash_protocol::constants::{V6_TX_VERSION, V6_VERSION_GROUP_ID};
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 use {
     crate::transaction::components::issuance,
     orchard::issuance::IssueBundle,
-    zcash_protocol::constants::{V7_TX_VERSION, V7_VERSION_GROUP_ID},
+    zcash_protocol::constants::{VZSA_TX_VERSION, VZSA_VERSION_GROUP_ID},
 };
 
 pub use zcash_protocol::TxId;
 
 /// Transparent `SighashInfo` for V0:
 /// sighashInfo = (\[sighashVersion\] || associatedData) = (\[0\] || [])
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub(crate) const TRANSPARENT_SIGHASH_INFO_V0: [u8; 1] = [0];
 
 /// The set of defined transaction format versions.
@@ -90,9 +90,9 @@ pub enum TxVersion {
     V5,
     /// Transaction version 6, specified in [ZIP 229](https://zips.z.cash/zip-0229).
     V6,
-    /// Transaction version 7, specified in the [ZSA transaction format draft](https://github.com/QED-it/zips/blob/zsa1/zips/draft-qedit-zsa-transaction-format-and-digests.rst).
-    #[cfg(zcash_unstable = "nu7")]
-    V7,
+    /// The vZSA transaction version, specified in the [ZSA transaction format draft](https://github.com/QED-it/zips/blob/zsa1/zips/draft-qedit-zsa-transaction-format-and-digests.rst).
+    #[cfg(zcash_unstable = "nuzsa")]
+    VZsa,
 }
 
 impl TxVersion {
@@ -107,8 +107,8 @@ impl TxVersion {
                 (V4_TX_VERSION, V4_VERSION_GROUP_ID) => Ok(TxVersion::V4),
                 (V5_TX_VERSION, V5_VERSION_GROUP_ID) => Ok(TxVersion::V5),
                 (V6_TX_VERSION, V6_VERSION_GROUP_ID) => Ok(TxVersion::V6),
-                #[cfg(zcash_unstable = "nu7")]
-                (V7_TX_VERSION, V7_VERSION_GROUP_ID) => Ok(TxVersion::V7),
+                #[cfg(zcash_unstable = "nuzsa")]
+                (VZSA_TX_VERSION, VZSA_VERSION_GROUP_ID) => Ok(TxVersion::VZsa),
                 _ => Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "Unknown transaction format",
@@ -138,8 +138,8 @@ impl TxVersion {
                 TxVersion::V4 => V4_TX_VERSION,
                 TxVersion::V5 => V5_TX_VERSION,
                 TxVersion::V6 => V6_TX_VERSION,
-                #[cfg(zcash_unstable = "nu7")]
-                TxVersion::V7 => V7_TX_VERSION,
+                #[cfg(zcash_unstable = "nuzsa")]
+                TxVersion::VZsa => VZSA_TX_VERSION,
             }
     }
 
@@ -150,8 +150,8 @@ impl TxVersion {
             TxVersion::V4 => V4_VERSION_GROUP_ID,
             TxVersion::V5 => V5_VERSION_GROUP_ID,
             TxVersion::V6 => V6_VERSION_GROUP_ID,
-            #[cfg(zcash_unstable = "nu7")]
-            TxVersion::V7 => V7_VERSION_GROUP_ID,
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => VZSA_VERSION_GROUP_ID,
         }
     }
 
@@ -170,8 +170,8 @@ impl TxVersion {
             TxVersion::V3 | TxVersion::V4 => true,
             TxVersion::V5 => false,
             TxVersion::V6 => false,
-            #[cfg(zcash_unstable = "nu7")]
-            TxVersion::V7 => false,
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => false,
         }
     }
 
@@ -186,8 +186,8 @@ impl TxVersion {
             TxVersion::V4 => true,
             TxVersion::V5 => true,
             TxVersion::V6 => true,
-            #[cfg(zcash_unstable = "nu7")]
-            TxVersion::V7 => true,
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => true,
         }
     }
 
@@ -197,8 +197,8 @@ impl TxVersion {
             TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 => false,
             TxVersion::V5 => true,
             TxVersion::V6 => true,
-            #[cfg(zcash_unstable = "nu7")]
-            TxVersion::V7 => true,
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => true,
         }
     }
 
@@ -207,18 +207,18 @@ impl TxVersion {
         match self {
             TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 | TxVersion::V5 => false,
             TxVersion::V6 => true,
-            #[cfg(zcash_unstable = "nu7")]
-            TxVersion::V7 => true,
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => true,
         }
     }
 
-    /// Returns `true` if this transaction version supports the Orchard ZSA protocol.
-    pub fn has_orchard_zsa(&self) -> bool {
+    /// Returns `true` if this transaction version supports Zcash Shielded Assets.
+    pub fn supports_zsa(&self) -> bool {
         match self {
             TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 | TxVersion::V5 => false,
             TxVersion::V6 => false,
-            #[cfg(zcash_unstable = "nu7")]
-            TxVersion::V7 => true,
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => true,
         }
     }
 
@@ -227,9 +227,10 @@ impl TxVersion {
         match self {
             TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 | TxVersion::V5 => false,
             TxVersion::V6 => true,
-            // FIXME: v7 has no `zip233Amount` field. Upstream has since removed it from v6 too,
+            // FIXME: vZSA has no `zip233Amount` field. Upstream has since removed it from v6 too,
             // so this method, the field and `Builder::set_zip233_amount` go at the next sync.
-            TxVersion::V7 => false,
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => false,
         }
     }
 
@@ -247,7 +248,9 @@ impl TxVersion {
             BranchId::Nu6_2 => TxVersion::V5,
             BranchId::Nu6_3 => TxVersion::V6,
             #[cfg(zcash_unstable = "nu7")]
-            BranchId::Nu7 => TxVersion::V7,
+            BranchId::Nu7 => TxVersion::V6,
+            #[cfg(zcash_unstable = "nuzsa")]
+            BranchId::NuZsa => TxVersion::VZsa,
         }
     }
 
@@ -265,6 +268,8 @@ impl TxVersion {
                 Nu6_3 => true,
                 #[cfg(zcash_unstable = "nu7")]
                 Nu7 => false, // ZIP 2003
+                #[cfg(zcash_unstable = "nuzsa")]
+                NuZsa => false,
             },
             TxVersion::V5 => match consensus_branch_id {
                 Sprout | Overwinter | Sapling | Blossom | Heartwood | Canopy => false,
@@ -272,20 +277,20 @@ impl TxVersion {
                 Nu6_3 => true,
                 #[cfg(zcash_unstable = "nu7")]
                 Nu7 => true,
+                #[cfg(zcash_unstable = "nuzsa")]
+                NuZsa => true,
             },
             TxVersion::V6 => match consensus_branch_id {
                 Sprout | Overwinter | Sapling | Blossom | Heartwood | Canopy | Nu5 | Nu6
                 | Nu6_1 | Nu6_2 => false,
                 Nu6_3 => true, // Ironwood / NU6.3
                 #[cfg(zcash_unstable = "nu7")]
-                Nu7 => true, // the ZSA draft keeps version 6 valid
+                Nu7 => true, // ZIP 230 or ZIP 248, whichever is chosen for activation
+                #[cfg(zcash_unstable = "nuzsa")]
+                NuZsa => true, // the ZSA draft keeps version 6 valid
             },
-            #[cfg(zcash_unstable = "nu7")]
-            TxVersion::V7 => match consensus_branch_id {
-                Sprout | Overwinter | Sapling | Blossom | Heartwood | Canopy | Nu5 | Nu6
-                | Nu6_1 | Nu6_2 | Nu6_3 => false,
-                Nu7 => true, // the ZSA transaction format
-            },
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => consensus_branch_id == NuZsa,
         }
     }
 }
@@ -296,7 +301,7 @@ pub trait Authorization {
     type SaplingAuth: sapling::bundle::Authorization;
     type OrchardAuth: orchard::bundle::Authorization;
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     type IssueAuth: orchard::issuance::IssueAuth;
 }
 
@@ -309,7 +314,7 @@ impl Authorization for Authorized {
     type SaplingAuth = sapling::bundle::Authorized;
     type OrchardAuth = orchard::bundle::Authorized;
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     type IssueAuth = orchard::issuance::Signed;
 }
 
@@ -327,7 +332,7 @@ impl Authorization for Unauthorized {
     type OrchardAuth =
         orchard::builder::InProgress<orchard::builder::Unproven, orchard::builder::Unauthorized>;
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     type IssueAuth = orchard::issuance::AwaitingSighash;
 }
 
@@ -343,7 +348,7 @@ impl Authorization for Coinbase {
     type OrchardAuth =
         orchard::builder::InProgress<orchard::builder::Unproven, orchard::builder::Unauthorized>;
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     type IssueAuth = orchard::issuance::AwaitingSighash;
 }
 
@@ -382,7 +387,7 @@ pub struct TransactionData<A: Authorization> {
     sapling_bundle: Option<sapling::Bundle<A::SaplingAuth, ZatBalance>>,
     orchard_bundle: Option<orchard::bundle::Bundle<A::OrchardAuth, ZatBalance>>,
     ironwood_bundle: Option<orchard::bundle::Bundle<A::OrchardAuth, ZatBalance>>,
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     issue_bundle: Option<IssueBundle<A::IssueAuth>>,
 }
 
@@ -400,7 +405,7 @@ impl Clone for TransactionData<Authorized> {
             sapling_bundle: self.sapling_bundle.clone(),
             orchard_bundle: self.orchard_bundle.clone(),
             ironwood_bundle: self.ironwood_bundle.clone(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issue_bundle: self.issue_bundle.clone(),
         }
     }
@@ -444,7 +449,7 @@ impl<A: Authorization> TransactionData<A> {
             sapling_bundle,
             orchard_bundle,
             ironwood_bundle: None,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issue_bundle: None,
         }
     }
@@ -484,20 +489,20 @@ impl<A: Authorization> TransactionData<A> {
             sapling_bundle,
             orchard_bundle,
             ironwood_bundle,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issue_bundle: None,
         }
     }
 
-    /// Constructs a V7 [`TransactionData`] from its constituent parts, including the
+    /// Constructs a vZSA [`TransactionData`] from its constituent parts, including the
     /// Ironwood and issuance bundles.
     ///
-    /// The v7 Ironwood slot carries the ZSA bundle, so `ironwood_bundle` must be built for
+    /// The vZSA Ironwood slot carries the ZSA bundle, so `ironwood_bundle` must be built for
     /// [`orchard::bundle::BundleVersion::zsa`]. The fields are otherwise as in
     /// [`Self::from_parts_v6`].
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     #[allow(clippy::too_many_arguments)]
-    pub fn from_parts_v7(
+    pub fn from_parts_vzsa(
         consensus_branch_id: BranchId,
         lock_time: u32,
         expiry_height: BlockHeight,
@@ -508,7 +513,7 @@ impl<A: Authorization> TransactionData<A> {
         issue_bundle: Option<IssueBundle<A::IssueAuth>>,
     ) -> Self {
         TransactionData {
-            version: TxVersion::V7,
+            version: TxVersion::VZsa,
             consensus_branch_id,
             lock_time,
             expiry_height,
@@ -561,7 +566,7 @@ impl<A: Authorization> TransactionData<A> {
         self.ironwood_bundle.as_ref()
     }
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     pub fn issue_bundle(&self) -> Option<&IssueBundle<A::IssueAuth>> {
         self.issue_bundle.as_ref()
     }
@@ -632,18 +637,18 @@ impl<A: Authorization> TransactionData<A> {
                 &self.zip233_amount,
             ),
             digester.digest_transparent(
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 self.version,
                 self.transparent_bundle.as_ref(),
             ),
             digester.digest_sapling(self.version, self.sapling_bundle.as_ref()),
             digester.digest_orchard(self.version, self.orchard_bundle.as_ref()),
             digester.digest_ironwood(
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 self.version,
                 self.ironwood_bundle.as_ref(),
             ),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             digester.digest_issue(self.issue_bundle.as_ref()),
         )
     }
@@ -683,7 +688,7 @@ impl<A: Authorization> TransactionData<A> {
             Option<orchard::bundle::Bundle<A::OrchardAuth, ZatBalance>>,
         )
             -> Option<orchard::bundle::Bundle<B::OrchardAuth, ZatBalance>>,
-        #[cfg(zcash_unstable = "nu7")] f_issue: impl FnOnce(
+        #[cfg(zcash_unstable = "nuzsa")] f_issue: impl FnOnce(
             Option<orchard::issuance::IssueBundle<A::IssueAuth>>,
         ) -> Option<
             orchard::issuance::IssueBundle<B::IssueAuth>,
@@ -701,7 +706,7 @@ impl<A: Authorization> TransactionData<A> {
             sapling_bundle: f_sapling(self.sapling_bundle),
             orchard_bundle: f_orchard(self.orchard_bundle),
             ironwood_bundle: f_orchard(self.ironwood_bundle),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issue_bundle: f_issue(self.issue_bundle),
         }
     }
@@ -729,7 +734,7 @@ impl<A: Authorization> TransactionData<A> {
             Option<orchard::bundle::Bundle<B::OrchardAuth, ZatBalance>>,
             E,
         >,
-        #[cfg(zcash_unstable = "nu7")] f_issue: impl FnOnce(
+        #[cfg(zcash_unstable = "nuzsa")] f_issue: impl FnOnce(
             Option<orchard::issuance::IssueBundle<A::IssueAuth>>,
         ) -> Option<
             orchard::issuance::IssueBundle<B::IssueAuth>,
@@ -747,7 +752,7 @@ impl<A: Authorization> TransactionData<A> {
             sapling_bundle: f_sapling(self.sapling_bundle)?,
             orchard_bundle: f_orchard(self.orchard_bundle)?,
             ironwood_bundle: f_orchard(self.ironwood_bundle)?,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issue_bundle: f_issue(self.issue_bundle),
         })
     }
@@ -757,7 +762,10 @@ impl<A: Authorization> TransactionData<A> {
         f_transparent: impl transparent::MapAuth<A::TransparentAuth, B::TransparentAuth>,
         mut f_sapling: impl sapling_serialization::MapAuth<A::SaplingAuth, B::SaplingAuth>,
         mut f_orchard: impl orchard_serialization::MapAuth<A::OrchardAuth, B::OrchardAuth>,
-        #[cfg(zcash_unstable = "nu7")] f_issue: impl issuance::MapIssueAuth<A::IssueAuth, B::IssueAuth>,
+        #[cfg(zcash_unstable = "nuzsa")] f_issue: impl issuance::MapIssueAuth<
+            A::IssueAuth,
+            B::IssueAuth,
+        >,
     ) -> TransactionData<B> {
         TransactionData {
             version: self.version,
@@ -793,7 +801,7 @@ impl<A: Authorization> TransactionData<A> {
                     |f, a| f.map_authorization(a),
                 )
             }),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issue_bundle: self
                 .issue_bundle
                 .map(|b| b.map_authorization(|a| f_issue.map_issue_authorization(a))),
@@ -829,8 +837,8 @@ impl Transaction {
             TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 => Self::from_data_v4(data),
             TxVersion::V5 => Ok(Self::from_data_v5(data)),
             TxVersion::V6 => Ok(Self::from_data_v6(data)),
-            #[cfg(zcash_unstable = "nu7")]
-            TxVersion::V7 => Ok(Self::from_data_v7(data)),
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => Ok(Self::from_data_vzsa(data)),
         }
     }
 
@@ -865,8 +873,8 @@ impl Transaction {
         Transaction { txid, data }
     }
 
-    #[cfg(zcash_unstable = "nu7")]
-    fn from_data_v7(data: TransactionData<Authorized>) -> Self {
+    #[cfg(zcash_unstable = "nuzsa")]
+    fn from_data_vzsa(data: TransactionData<Authorized>) -> Self {
         let txid = to_txid(
             data.version,
             data.consensus_branch_id,
@@ -894,8 +902,8 @@ impl Transaction {
             }
             TxVersion::V5 => Self::read_v5(reader.into_base_reader(), version),
             TxVersion::V6 => Self::read_v6(reader.into_base_reader(), version),
-            #[cfg(zcash_unstable = "nu7")]
-            TxVersion::V7 => Self::read_v7(reader.into_base_reader(), version),
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => Self::read_vzsa(reader.into_base_reader(), version),
         }
     }
 
@@ -973,7 +981,7 @@ impl Transaction {
                 }),
                 orchard_bundle: None,
                 ironwood_bundle: None,
-                #[cfg(zcash_unstable = "nu7")]
+                #[cfg(zcash_unstable = "nuzsa")]
                 issue_bundle: None,
             },
         })
@@ -995,8 +1003,8 @@ impl Transaction {
         })
     }
 
-    #[cfg(zcash_unstable = "nu7")]
-    fn read_transparent_v7<R: Read>(
+    #[cfg(zcash_unstable = "nuzsa")]
+    fn read_transparent_vzsa<R: Read>(
         mut reader: R,
     ) -> io::Result<Option<transparent::Bundle<transparent::Authorized>>> {
         let vin = Vector::read(&mut reader, TxIn::read)?;
@@ -1052,7 +1060,7 @@ impl Transaction {
             sapling_bundle,
             orchard_bundle,
             ironwood_bundle: None,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issue_bundle: None,
         };
 
@@ -1087,28 +1095,28 @@ impl Transaction {
             sapling_bundle,
             orchard_bundle,
             ironwood_bundle,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issue_bundle: None,
         };
 
         Ok(Self::from_data_v6(data))
     }
 
-    /// Reads a v7 transaction, whose Ironwood slot carries the ZSA bundle.
+    /// Reads a vZSA transaction, whose Ironwood slot carries the ZSA bundle.
     // FIXME: Decide if Ironwood ZSA should be a separate slot and fix the code here if so.
-    #[cfg(zcash_unstable = "nu7")]
-    fn read_v7<R: Read>(mut reader: R, version: TxVersion) -> io::Result<Self> {
+    #[cfg(zcash_unstable = "nuzsa")]
+    fn read_vzsa<R: Read>(mut reader: R, version: TxVersion) -> io::Result<Self> {
         let (consensus_branch_id, lock_time, expiry_height) =
             Self::read_header_fragment(&mut reader)?;
 
-        let transparent_bundle = Self::read_transparent_v7(&mut reader)?;
-        let sapling_bundle = sapling_serialization::read_v7_bundle(&mut reader)?;
+        let transparent_bundle = Self::read_transparent_vzsa(&mut reader)?;
+        let sapling_bundle = sapling_serialization::read_vzsa_bundle(&mut reader)?;
         let orchard_bundle = orchard_serialization::read_v6_bundle(
             &mut reader,
             consensus_branch_id,
             orchard::ValuePool::Orchard,
         )?;
-        let ironwood_bundle = orchard_serialization::read_v7_bundle(&mut reader)?;
+        let ironwood_bundle = orchard_serialization::read_vzsa_bundle(&mut reader)?;
         let issue_bundle = issuance::read_bundle(&mut reader)?;
 
         let data = TransactionData {
@@ -1116,7 +1124,7 @@ impl Transaction {
             consensus_branch_id,
             lock_time,
             expiry_height,
-            #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
+            #[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
             zip233_amount: Zatoshis::ZERO,
             transparent_bundle,
             sprout_bundle: None,
@@ -1126,7 +1134,7 @@ impl Transaction {
             issue_bundle,
         };
 
-        Ok(Self::from_data_v7(data))
+        Ok(Self::from_data_vzsa(data))
     }
 
     /// Utility function for reading header data common to v5 and v6 transactions.
@@ -1181,8 +1189,8 @@ impl Transaction {
             TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 => self.write_v4(writer),
             TxVersion::V5 => self.write_v5(writer),
             TxVersion::V6 => self.write_v6(writer),
-            #[cfg(zcash_unstable = "nu7")]
-            TxVersion::V7 => self.write_v7(writer),
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => self.write_vzsa(writer),
         }
     }
 
@@ -1239,8 +1247,8 @@ impl Transaction {
         Ok(())
     }
 
-    #[cfg(zcash_unstable = "nu7")]
-    pub fn write_transparent_v7<W: Write>(&self, mut writer: W) -> io::Result<()> {
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn write_transparent_vzsa<W: Write>(&self, mut writer: W) -> io::Result<()> {
         if let Some(bundle) = &self.transparent_bundle {
             Vector::write(&mut writer, &bundle.vin, |w, e| e.write(w))?;
             Vector::write(&mut writer, &bundle.vout, |w, e| e.write(w))?;
@@ -1289,22 +1297,22 @@ impl Transaction {
         Ok(())
     }
 
-    /// Writes a v7 transaction, whose Ironwood slot carries the ZSA bundle.
+    /// Writes a vZSA transaction, whose Ironwood slot carries the ZSA bundle.
     // FIXME: Decide if Ironwood ZSA should be a separate slot and fix the code here if so.
-    #[cfg(zcash_unstable = "nu7")]
-    pub fn write_v7<W: Write>(&self, mut writer: W) -> io::Result<()> {
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn write_vzsa<W: Write>(&self, mut writer: W) -> io::Result<()> {
         if self.sprout_bundle.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "Sprout components cannot be present when serializing to the V7 transaction format.",
+                "Sprout components cannot be present when serializing to the vZSA transaction format.",
             ));
         }
-        self.write_v7_header(&mut writer)?;
+        self.write_vzsa_header(&mut writer)?;
 
-        self.write_transparent_v7(&mut writer)?;
-        sapling_serialization::write_v7_bundle(&mut writer, self.sapling_bundle.as_ref())?;
+        self.write_transparent_vzsa(&mut writer)?;
+        sapling_serialization::write_vzsa_bundle(&mut writer, self.sapling_bundle.as_ref())?;
         orchard_serialization::write_v6_bundle(self.orchard_bundle.as_ref(), &mut writer)?;
-        orchard_serialization::write_v7_bundle(self.ironwood_bundle.as_ref(), &mut writer)?;
+        orchard_serialization::write_vzsa_bundle(self.ironwood_bundle.as_ref(), &mut writer)?;
         issuance::write_bundle(self.issue_bundle.as_ref(), &mut writer)?;
 
         Ok(())
@@ -1329,10 +1337,10 @@ impl Transaction {
         Ok(())
     }
 
-    /// Writes the v7 header, which has the fields of the v5 header: v7 does not carry the
+    /// Writes the vZSA header, which has the fields of the v5 header: vZSA does not carry the
     /// `zip233Amount` field that follows them in v6.
-    #[cfg(zcash_unstable = "nu7")]
-    pub fn write_v7_header<W: Write>(&self, writer: W) -> io::Result<()> {
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn write_vzsa_header<W: Write>(&self, writer: W) -> io::Result<()> {
         self.write_v5_header(writer)
     }
 
@@ -1373,7 +1381,7 @@ pub struct TxDigests<A> {
     /// ID is derived from these digests, `None` is combined as the empty Ironwood bundle digest
     /// using the Ironwood bundle personalization.
     pub ironwood_digest: Option<A>,
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     pub issue_digest: Option<A>,
 }
 
@@ -1385,7 +1393,7 @@ pub trait TransactionDigest<A: Authorization> {
     /// The digest type produced for the Ironwood bundle in version 6 transactions.
     type IronwoodDigest;
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     type IssueDigest;
 
     type Digest;
@@ -1401,7 +1409,7 @@ pub trait TransactionDigest<A: Authorization> {
 
     fn digest_transparent(
         &self,
-        #[cfg(zcash_unstable = "nu7")] version: TxVersion,
+        #[cfg(zcash_unstable = "nuzsa")] version: TxVersion,
         transparent_bundle: Option<&transparent::Bundle<A::TransparentAuth>>,
     ) -> Self::TransparentDigest;
 
@@ -1425,14 +1433,14 @@ pub trait TransactionDigest<A: Authorization> {
     /// `None`. Transaction commitment digesters may instead return an empty authorizing data
     /// digest when no Ironwood bundle is present, and may use a different anchor commitment
     /// policy than transaction ID digesters. The transaction version selects the empty digest's
-    /// domain, which is the ZSA one in v7.
+    /// domain, which is the ZSA one in vZSA.
     fn digest_ironwood(
         &self,
-        #[cfg(zcash_unstable = "nu7")] version: TxVersion,
+        #[cfg(zcash_unstable = "nuzsa")] version: TxVersion,
         ironwood_bundle: Option<&orchard::Bundle<A::OrchardAuth, ZatBalance>>,
     ) -> Self::IronwoodDigest;
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     fn digest_issue(&self, issue_bundle: Option<&IssueBundle<A::IssueAuth>>) -> Self::IssueDigest;
 
     fn combine(
@@ -1442,7 +1450,7 @@ pub trait TransactionDigest<A: Authorization> {
         sapling_digest: Self::SaplingDigest,
         orchard_digest: Self::OrchardDigest,
         ironwood_digest: Self::IronwoodDigest,
-        #[cfg(zcash_unstable = "nu7")] issue_digest: Self::IssueDigest,
+        #[cfg(zcash_unstable = "nuzsa")] issue_digest: Self::IssueDigest,
     ) -> Self::Digest;
 }
 
@@ -1468,7 +1476,7 @@ pub mod testing {
     #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
     use zcash_protocol::value::{MAX_MONEY, Zatoshis};
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     use crate::transaction::components::issuance;
 
     pub fn arb_txid() -> impl Strategy<Value = TxId> {
@@ -1488,11 +1496,77 @@ pub mod testing {
             BranchId::Nu6_2 => Just(TxVersion::V5).boxed(),
             BranchId::Nu6_3 => Just(TxVersion::V6).boxed(),
             #[cfg(zcash_unstable = "nu7")]
-            BranchId::Nu7 => Just(TxVersion::V7).boxed(),
+            BranchId::Nu7 => Just(TxVersion::V6).boxed(),
+            #[cfg(zcash_unstable = "nuzsa")]
+            BranchId::NuZsa => Just(TxVersion::VZsa).boxed(),
         }
     }
 
-    #[cfg(all(zcash_unstable = "nu7", not(feature = "zip-233")))]
+    #[cfg(all(
+        zcash_unstable = "nu7",
+        not(zcash_unstable = "nuzsa"),
+        not(feature = "zip-233")
+    ))]
+    prop_compose! {
+        pub fn arb_txdata(consensus_branch_id: BranchId)(
+            version in arb_tx_version(consensus_branch_id)
+        )(
+            lock_time in any::<u32>(),
+            expiry_height in any::<u32>(),
+            transparent_bundle in transparent::arb_bundle(),
+            sapling_bundle in sapling::arb_bundle_for_version(version),
+            orchard_bundle in orchard::arb_bundle_for_version(version),
+            ironwood_bundle in orchard::arb_ironwood_bundle_for_version(version),
+            version in Just(version),
+        ) -> TransactionData<Authorized> {
+            TransactionData {
+                version,
+                consensus_branch_id,
+                lock_time,
+                expiry_height: expiry_height.into(),
+                transparent_bundle,
+                sprout_bundle: None,
+                sapling_bundle,
+                orchard_bundle,
+                ironwood_bundle,
+            }
+        }
+    }
+
+    #[cfg(all(
+        zcash_unstable = "nu7",
+        not(zcash_unstable = "nuzsa"),
+        feature = "zip-233"
+    ))]
+    prop_compose! {
+        pub fn arb_txdata(consensus_branch_id: BranchId)(
+            version in arb_tx_version(consensus_branch_id)
+        )(
+            lock_time in any::<u32>(),
+            expiry_height in any::<u32>(),
+            zip233_amount in 0..=MAX_MONEY,
+            transparent_bundle in transparent::arb_bundle(),
+            sapling_bundle in sapling::arb_bundle_for_version(version),
+            orchard_bundle in orchard::arb_bundle_for_version(version),
+            ironwood_bundle in orchard::arb_ironwood_bundle_for_version(version),
+            version in Just(version),
+        ) -> TransactionData<Authorized> {
+            TransactionData {
+                version,
+                consensus_branch_id,
+                lock_time,
+                expiry_height: expiry_height.into(),
+                zip233_amount: Zatoshis::from_u64(zip233_amount).unwrap(),
+                transparent_bundle,
+                sprout_bundle: None,
+                sapling_bundle,
+                orchard_bundle,
+                ironwood_bundle,
+            }
+        }
+    }
+
+    #[cfg(all(zcash_unstable = "nuzsa", not(feature = "zip-233")))]
     prop_compose! {
         pub fn arb_txdata(consensus_branch_id: BranchId)(
             version in arb_tx_version(consensus_branch_id)
@@ -1521,7 +1595,7 @@ pub mod testing {
         }
     }
 
-    #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
+    #[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
     prop_compose! {
         pub fn arb_txdata(consensus_branch_id: BranchId)(
             version in arb_tx_version(consensus_branch_id)
