@@ -18,7 +18,7 @@ use {
     zcash_script::script,
 };
 
-#[cfg(all(test, not(zcash_unstable = "nuzsa")))]
+#[cfg(all(test, not(zcash_unstable = "nu7")))]
 use proptest::{strategy::ValueTree, test_runner::TestRunner};
 
 #[cfg(all(test, not(zcash_unstable = "nu7")))]
