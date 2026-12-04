@@ -990,7 +990,7 @@ impl Authorization for TestUnauthorized {
     type IssueAuth = orchard::issuance::Signed;
 }
 
-#[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
+#[cfg(zcash_unstable = "nuzsa")]
 pub mod orchard_zsa_digests;
 
 #[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
@@ -1148,12 +1148,9 @@ fn zip_0244() {
 }
 
 /// The ZSA version of the `zip_0244` test.
-// TODO: drop the `ignore` once the ZSA transaction format is settled, and check the transparent
-// sighashes as `zip_0244` does once the vectors are regenerated.
-#[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
+#[cfg(zcash_unstable = "nuzsa")]
 #[test]
-#[ignore = "The ZSA ZIP 244 vectors were generated while ZSA was v6 and must be regenerated."]
-fn zsa_zip_0244() {
+fn zsa_tx_format_and_digests() {
     fn to_test_txdata(
         tv: &self::data::zip_0244::TestVector,
     ) -> (TransactionData<TestUnauthorized>, TxDigests<Blake2bHash>) {
@@ -1199,27 +1196,96 @@ fn zsa_zip_0244() {
                 },
             });
 
-        // Built field by field rather than through `from_parts`, which drops the Ironwood slot
-        // where a vZSA transaction keeps its ZSA bundle.
-        let tdata = TransactionData {
-            version: txdata.version(),
-            consensus_branch_id: txdata.consensus_branch_id(),
-            lock_time: txdata.lock_time(),
-            expiry_height: txdata.expiry_height(),
-            zip233_amount: txdata.zip233_amount,
-            transparent_bundle: test_bundle,
-            sprout_bundle: None,
-            sapling_bundle: txdata.sapling_bundle().cloned(),
-            orchard_bundle: txdata.orchard_bundle().cloned(),
-            ironwood_bundle: txdata.ironwood_bundle().cloned(),
-            issue_bundle: txdata.issue_bundle().cloned(),
-        };
-
+        let tdata = TransactionData::from_parts_vzsa(
+            txdata.consensus_branch_id(),
+            txdata.lock_time(),
+            txdata.expiry_height(),
+            test_bundle,
+            txdata.ironwood_bundle().cloned(),
+            txdata.issue_bundle().cloned(),
+        );
         (tdata, txdata.digest(TxIdDigester))
     }
 
     for tv in self::orchard_zsa_digests::make_test_vectors() {
         let (txdata, txid_parts) = to_test_txdata(&tv);
+
+        if let Some(index) = tv.transparent_input {
+            // nIn is a u32, but to actually use it we need a usize.
+            let index = index as usize;
+            let bundle = txdata.transparent_bundle().unwrap();
+            let value = bundle.authorization.input_amounts[index];
+            let script_pubkey = &bundle.authorization.input_scriptpubkeys[index];
+            let signable_input = |hash_type| {
+                SignableInput::Transparent(
+                    ::transparent::sighash::SignableInput::from_parts(
+                        bundle,
+                        hash_type,
+                        index,
+                        script_pubkey,
+                        script_pubkey,
+                        value,
+                    )
+                    .unwrap(),
+                )
+            };
+
+            assert_eq!(
+                vzsa_signature_hash(&txdata, &signable_input(SighashType::ALL), &txid_parts)
+                    .as_ref(),
+                &tv.sighash_all.unwrap()
+            );
+
+            assert_eq!(
+                vzsa_signature_hash(&txdata, &signable_input(SighashType::NONE), &txid_parts)
+                    .as_ref(),
+                &tv.sighash_none.unwrap()
+            );
+
+            if index < bundle.vout.len() {
+                assert_eq!(
+                    vzsa_signature_hash(&txdata, &signable_input(SighashType::SINGLE), &txid_parts)
+                        .as_ref(),
+                    &tv.sighash_single.unwrap()
+                );
+            } else {
+                assert_eq!(tv.sighash_single, None);
+            }
+
+            assert_eq!(
+                vzsa_signature_hash(
+                    &txdata,
+                    &signable_input(SighashType::ALL_ANYONECANPAY),
+                    &txid_parts,
+                )
+                .as_ref(),
+                &tv.sighash_all_anyone.unwrap()
+            );
+
+            assert_eq!(
+                vzsa_signature_hash(
+                    &txdata,
+                    &signable_input(SighashType::NONE_ANYONECANPAY),
+                    &txid_parts,
+                )
+                .as_ref(),
+                &tv.sighash_none_anyone.unwrap()
+            );
+
+            if index < bundle.vout.len() {
+                assert_eq!(
+                    vzsa_signature_hash(
+                        &txdata,
+                        &signable_input(SighashType::SINGLE_ANYONECANPAY),
+                        &txid_parts,
+                    )
+                    .as_ref(),
+                    &tv.sighash_single_anyone.unwrap()
+                );
+            } else {
+                assert_eq!(tv.sighash_single_anyone, None);
+            }
+        };
 
         assert_eq!(
             vzsa_signature_hash(&txdata, &SignableInput::Shielded, &txid_parts).as_ref(),
