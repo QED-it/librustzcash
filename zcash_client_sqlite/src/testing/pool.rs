@@ -1015,6 +1015,14 @@ pub(crate) fn create_pczt_supports_ironwood_output() {
     );
 }
 
+#[cfg(all(feature = "orchard", feature = "pczt-tests", zcash_unstable = "nuzsa"))]
+pub(crate) fn scan_full_block_counts_vzsa_actions() {
+    zcash_client_backend::data_api::testing::pool::scan_full_block_counts_vzsa_actions(
+        TestDbFactory::default(),
+        BlockCache::new(),
+    );
+}
+
 #[cfg(feature = "orchard")]
 pub(crate) fn proposal_records_and_serializes_proposed_version() {
     zcash_client_backend::data_api::testing::pool::proposal_records_and_serializes_proposed_version(

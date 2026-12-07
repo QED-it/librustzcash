@@ -1048,6 +1048,12 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[cfg(all(feature = "pczt-tests", zcash_unstable = "nuzsa"))]
+    fn scan_full_block_counts_vzsa_actions() {
+        testing::pool::scan_full_block_counts_vzsa_actions();
+    }
+
+    #[test]
     fn proposal_records_and_serializes_proposed_version() {
         testing::pool::proposal_records_and_serializes_proposed_version();
     }

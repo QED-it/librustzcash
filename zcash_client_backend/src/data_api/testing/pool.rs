@@ -562,6 +562,190 @@ pub fn scan_full_block_detects_outputs<T: ShieldedPoolTester>(
     );
 }
 
+/// Builds a coinbase transaction of the given version with one Ironwood output of ZEC, and returns
+/// it with the index of that output's action.
+#[cfg(all(feature = "orchard", feature = "pczt", zcash_unstable = "nuzsa"))]
+fn build_ironwood_coinbase_tx(
+    network: &LocalNetwork,
+    height: BlockHeight,
+    version: TxVersion,
+    value: Zatoshis,
+    recipient: ::orchard::Address,
+) -> (Transaction, usize) {
+    let miner_data = None;
+    let mut builder = Builder::new(*network, height, BuildConfig::Coinbase { miner_data });
+    builder.propose_version::<Infallible>(version).unwrap();
+    builder
+        .add_ironwood_output::<Infallible>(
+            None,
+            recipient,
+            value,
+            ::orchard::note::AssetBase::zatoshi(),
+            MemoBytes::empty(),
+        )
+        .unwrap();
+    let build_result = builder
+        .build(
+            &TransparentSigningSet::new(),
+            &[],
+            &[],
+            OsRng,
+            &LocalTxProver::bundled(),
+            &LocalTxProver::bundled(),
+            &StandardFeeRule::Zip317,
+            crate::no_new_assets,
+        )
+        .unwrap();
+    let output_index = build_result.ironwood_meta().output_action_index(0).unwrap();
+
+    // `Transaction` cannot be cloned, so take an owned copy through its encoding.
+    let mut tx_bytes = vec![];
+    build_result.transaction().write(&mut tx_bytes).unwrap();
+    let branch_id = consensus::BranchId::for_height(network, height);
+    (
+        Transaction::read(&tx_bytes[..], branch_id).unwrap(),
+        output_index,
+    )
+}
+
+/// Decrypts and scans a block of `txs` at `height`, with empty note commitment trees before it.
+#[cfg(all(feature = "orchard", feature = "pczt", zcash_unstable = "nuzsa"))]
+fn scan_one_full_block(
+    network: &LocalNetwork,
+    height: BlockHeight,
+    txs: NonEmpty<Transaction>,
+    scanning_keys: &ScanningKeys<zip32::AccountId, (zip32::AccountId, Scope)>,
+    nullifiers: &Nullifiers<zip32::AccountId>,
+) -> data_api::ScannedBlock<zip32::AccountId> {
+    let header = BlockHeaderData {
+        version: 4,
+        prev_block: BlockHash([0; 32]),
+        merkle_root: [0; 32],
+        final_sapling_root: [0; 32],
+        time: 0,
+        bits: 0,
+        nonce: [0; 32],
+        solution: vec![],
+    }
+    .freeze()
+    .unwrap();
+    let block = Block::from_parts(header, txs, height);
+    let prior_block_metadata =
+        BlockMetadata::from_parts(height - 1, BlockHash([0; 32]), Some(0), Some(0), Some(0));
+
+    let (header, vtx) = decrypt_block(network, block, scanning_keys);
+    #[cfg(feature = "transparent-inputs")]
+    let scanned = scan_block(
+        network,
+        height,
+        &header,
+        vtx,
+        scanning_keys,
+        nullifiers,
+        Some(&prior_block_metadata),
+        |_addr| Ok::<_, Infallible>(None),
+    );
+    #[cfg(not(feature = "transparent-inputs"))]
+    let scanned = scan_block::<_, _, _, Infallible>(
+        network,
+        height,
+        &header,
+        vtx,
+        scanning_keys,
+        nullifiers,
+        Some(&prior_block_metadata),
+    );
+    scanned.expect("scanning the block succeeds")
+}
+
+/// The ZSA actions of a vZSA transaction in a full block take their places in the Ironwood note
+/// commitment tree and can spend wallet notes, but the wallet receives none of their notes.
+#[cfg(all(feature = "orchard", feature = "pczt", zcash_unstable = "nuzsa"))]
+pub fn scan_full_block_counts_vzsa_actions<Dsf>(ds_factory: Dsf, cache: impl TestCache)
+where
+    Dsf: DataStoreFactory,
+{
+    let sapling_activation = TestBuilder::<(), ()>::DEFAULT_NETWORK.sapling.unwrap();
+    let network = LocalNetwork {
+        nu6: Some(sapling_activation),
+        nu6_1: Some(sapling_activation),
+        nu6_2: Some(sapling_activation),
+        nu6_3: Some(sapling_activation),
+        nu_zsa: Some(sapling_activation),
+        ..TestBuilder::<(), ()>::DEFAULT_NETWORK
+    };
+    let st = TestDsl::from(
+        TestBuilder::new()
+            .with_network(network)
+            .with_data_store_factory(ds_factory)
+            .with_block_cache(cache)
+            .with_account_from_sapling_activation(BlockHash([0; 32])),
+    )
+    .build::<OrchardPoolTester>();
+
+    let ufvk = st.get_account().usk().to_unified_full_viewing_key();
+    let recipient = ufvk
+        .orchard()
+        .unwrap()
+        .address_at(0u32, ::orchard::keys::Scope::External);
+    let scanning_keys = ScanningKeys::from_account_ufvks([(zip32::AccountId::ZERO, ufvk)]);
+
+    // Both transactions pay the wallet, the vZSA one first.
+    let height = sapling_activation;
+    let value = Zatoshis::const_from_u64(10_000);
+    let (vzsa_tx, _) =
+        build_ironwood_coinbase_tx(&network, height, TxVersion::VZsa, value, recipient);
+    let (v6_tx, v6_output_index) =
+        build_ironwood_coinbase_tx(&network, height, TxVersion::V6, value, recipient);
+    let vzsa_txid = vzsa_tx.txid();
+    let zsa_actions = vzsa_tx.zsa_bundle().unwrap().actions();
+    let zsa_action_count = zsa_actions.len();
+    let ironwood_action_count = zsa_action_count + v6_tx.ironwood_bundle().unwrap().actions().len();
+
+    // The wallet treats the nullifier of the first ZSA action as one of its notes.
+    let nullifiers = Nullifiers::new(
+        vec![],
+        vec![],
+        vec![(zip32::AccountId::ZERO, *zsa_actions.first().nullifier())],
+    );
+
+    let scanned = scan_one_full_block(
+        &network,
+        height,
+        NonEmpty::from_vec(vec![vzsa_tx, v6_tx]).unwrap(),
+        &scanning_keys,
+        &nullifiers,
+    );
+
+    assert_eq!(
+        scanned.ironwood().commitments().len(),
+        ironwood_action_count
+    );
+    assert_eq!(
+        scanned.ironwood().final_tree_size(),
+        u32::try_from(ironwood_action_count).unwrap()
+    );
+
+    // Only the V6 note is received, and its position comes after the ZSA actions.
+    let received: Vec<_> = scanned
+        .transactions()
+        .iter()
+        .flat_map(|wtx| wtx.ironwood_outputs())
+        .collect();
+    assert_eq!(received.len(), 1);
+    assert_eq!(
+        received[0].note_commitment_tree_position(),
+        Position::from(u64::try_from(zsa_action_count + v6_output_index).unwrap())
+    );
+
+    let vzsa_wtx = scanned
+        .transactions()
+        .iter()
+        .find(|wtx| wtx.txid() == vzsa_txid)
+        .expect("the vZSA transaction spends a wallet note");
+    assert_eq!(vzsa_wtx.ironwood_spends().len(), 1);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ConfirmationStep {
     i: u32,
