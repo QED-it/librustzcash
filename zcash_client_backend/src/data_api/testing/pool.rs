@@ -8970,6 +8970,27 @@ where
 
     let account_id = st.get_account().id();
     let network = *st.network();
+
+    // The wallet does not build vZSA, so it refuses a request for it at any height.
+    #[cfg(zcash_unstable = "nuzsa")]
+    assert_matches!(
+        propose_transfer::<_, _, _, _, Infallible>(
+            st.wallet_mut(),
+            &network,
+            account_id,
+            &input_selector,
+            &change_strategy,
+            request.clone(),
+            ConfirmationsPolicy::MIN,
+            &SpendPolicy::default(),
+            None,
+            Some(TxVersion::VZsa),
+        ),
+        Err(Error::Proposal(ProposalError::UnsupportedTxVersion(
+            TxVersion::VZsa
+        )))
+    );
+
     // The test network's most recent upgrade is NU5, so version 5 is a valid explicit request.
     let proposal = propose_transfer::<_, _, _, _, Infallible>(
         st.wallet_mut(),
@@ -8995,15 +9016,16 @@ where
         .expect("the serialized proposal decodes");
     assert_eq!(decoded.proposed_version(), Some(TxVersion::V5));
 
-    // A version 7 request survives the same round-trip.
+    // The wallet does not build vZSA, so a proposal that requests it does not decode.
     #[cfg(zcash_unstable = "nuzsa")]
     {
         let mut vzsa_proto = crate::proto::proposal::Proposal::from_standard_proposal(&proposal);
         vzsa_proto.proposed_version = Some(TxVersion::VZsa.header());
-        let decoded_vzsa = vzsa_proto
-            .try_into_standard_proposal(&network, st.wallet())
-            .expect("a proposal that requests version 7 decodes");
-        assert_eq!(decoded_vzsa.proposed_version(), Some(TxVersion::VZsa));
+        assert_matches!(
+            vzsa_proto.try_into_standard_proposal(&network, st.wallet()),
+            Err(crate::proto::ProposalDecodingError::ProposedVersionInvalid(header))
+                if header == TxVersion::VZsa.header()
+        );
     }
 
     // A proposal serialized without the field (as an older serializer produced) decodes with no

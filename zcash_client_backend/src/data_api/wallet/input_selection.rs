@@ -887,6 +887,10 @@ impl<DbT: InputSource> InputSelector for GreedyInputSelector<DbT> {
             proposed_version.map_or(Ok((true, true)), |v| {
                 let branch_id =
                     consensus::BranchId::for_height(params, BlockHeight::from(target_height));
+                #[cfg(zcash_unstable = "nuzsa")]
+                if v.supports_zsa() {
+                    return Err(ProposalError::UnsupportedTxVersion(v));
+                }
                 if v.valid_in_branch(branch_id) {
                     Ok((
                         v.has_sapling(),

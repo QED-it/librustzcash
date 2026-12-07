@@ -113,6 +113,9 @@ pub enum ProposalError {
     /// The transaction version requested is not compatible with the consensus branch for which the
     /// transaction is intended.
     IncompatibleTxVersion(BranchId),
+    /// The wallet does not build transactions of the requested version.
+    #[cfg(zcash_unstable = "nuzsa")]
+    UnsupportedTxVersion(TxVersion),
     /// After NU6.3 activation, a payment to an Orchard receiver must be delivered through the
     /// Ironwood pool, which requires a version 6 transaction. The explicitly-requested transaction
     /// version has no Ironwood bundle, so it cannot carry the payment. (The Orchard turnstile is a
@@ -287,6 +290,11 @@ impl Display for ProposalError {
             ProposalError::IncompatibleTxVersion(branch_id) => write!(
                 f,
                 "The requested transaction version is incompatible with consensus branch {branch_id:?}"
+            ),
+            #[cfg(zcash_unstable = "nuzsa")]
+            ProposalError::UnsupportedTxVersion(version) => write!(
+                f,
+                "The wallet does not build transactions of the requested version {version:?}"
             ),
             ProposalError::OrchardReceiverRequiresIronwood(version) => write!(
                 f,
