@@ -1211,7 +1211,7 @@ fn zsa_zip_0244() {
             sprout_bundle: None,
             sapling_bundle: txdata.sapling_bundle().cloned(),
             orchard_bundle: txdata.orchard_bundle().cloned(),
-            ironwood_bundle: txdata.ironwood_bundle().cloned(),
+            ironwood_bundle: txdata.ironwood_bundle.clone(),
             issue_bundle: txdata.issue_bundle().cloned(),
         };
 
@@ -1369,7 +1369,7 @@ fn zsa_zip_0233() {
             sprout_bundle: None,
             sapling_bundle: txdata.sapling_bundle().cloned(),
             orchard_bundle: txdata.orchard_bundle().cloned(),
-            ironwood_bundle: txdata.ironwood_bundle().cloned(),
+            ironwood_bundle: txdata.ironwood_bundle.clone(),
             issue_bundle: txdata.issue_bundle().cloned(),
         };
 

@@ -559,8 +559,27 @@ impl<A: Authorization> TransactionData<A> {
         self.orchard_bundle.as_ref()
     }
 
+    /// Returns the Ironwood bundle.
+    ///
+    /// Returns `None` for a vZSA transaction, whose Ironwood slot carries a ZSA bundle instead
+    /// (see [`Self::zsa_bundle`]).
     pub fn ironwood_bundle(&self) -> Option<&orchard::Bundle<A::OrchardAuth, ZatBalance>> {
+        #[cfg(zcash_unstable = "nuzsa")]
+        if self.version.supports_zsa() {
+            return None;
+        }
         self.ironwood_bundle.as_ref()
+    }
+
+    /// Returns the ZSA bundle, which a vZSA transaction carries in its Ironwood slot.
+    ///
+    /// Returns `None` for any other transaction version.
+    pub fn zsa_bundle(&self) -> Option<&orchard::Bundle<A::OrchardAuth, ZatBalance>> {
+        #[cfg(zcash_unstable = "nuzsa")]
+        if self.version.supports_zsa() {
+            return self.ironwood_bundle.as_ref();
+        }
+        None
     }
 
     #[cfg(zcash_unstable = "nuzsa")]
