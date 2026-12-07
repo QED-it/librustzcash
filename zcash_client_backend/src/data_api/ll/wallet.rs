@@ -986,6 +986,7 @@ where
         #[cfg(feature = "orchard")]
         d_tx.tx()
             .ironwood_bundle()
+            .or(d_tx.tx().zsa_bundle())
             .iter()
             .flat_map(|b| b.actions().iter())
             .map(|action| action.nullifier()),

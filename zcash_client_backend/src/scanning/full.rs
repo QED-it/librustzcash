@@ -195,8 +195,6 @@ where
                 .process_outputs(OrchardDomain::for_action, bundle.actions().iter().cloned())
         });
 
-        // FIXME: a vZSA Ironwood slot carries a ZSA bundle, whose notes use the ZSA domain (see
-        // `decrypt_transaction`). Scanning only tries the Ironwood domain, so ZSA notes are missed.
         #[cfg(feature = "orchard")]
         let ironwood_batch = tx.ironwood_bundle().map(|bundle| {
             self.ironwood
@@ -529,6 +527,7 @@ where
         let ironwood_spends = {
             let (ironwood_spends, ironwood_unlinked_nullifiers) = tx
                 .ironwood_bundle()
+                .or(tx.zsa_bundle())
                 .map(|bundle| {
                     find_spent(
                         bundle.actions().iter(),
@@ -630,9 +629,12 @@ where
         #[cfg(feature = "orchard")]
         orchard_note_commitments.append(&mut orchard_nc);
 
+        // The note commitments of a vZSA bundle belong to the Ironwood tree. Its notes are not
+        // received, because it is left out of trial decryption above.
         #[cfg(feature = "orchard")]
         let (ironwood_outputs, mut ironwood_nc) = tx
             .ironwood_bundle()
+            .or(tx.zsa_bundle())
             .map(|bundle| {
                 find_received(
                     height,
@@ -792,7 +794,7 @@ fn orchard_action_count(tx: &Transaction) -> u32 {
 /// can never contain more than `u32::MAX` actions.
 #[cfg(feature = "orchard")]
 fn ironwood_action_count(tx: &Transaction) -> u32 {
-    tx.ironwood_bundle().map_or(0, |b| {
+    tx.ironwood_bundle().or(tx.zsa_bundle()).map_or(0, |b| {
         u32::try_from(b.actions().len()).expect("Ironwood action count cannot exceed a u32")
     })
 }
@@ -833,8 +835,11 @@ impl PositionTracker {
             at_height,
             params.activation_height(NetworkUpgrade::Nu6_3),
             prior_block_metadata.and_then(|m| m.ironwood_tree_size()),
-            vtx.iter()
-                .map(|b| b.tx.ironwood_bundle().map_or(0, |bd| bd.actions().len())),
+            vtx.iter().map(|b| {
+                b.tx.ironwood_bundle()
+                    .or(b.tx.zsa_bundle())
+                    .map_or(0, |bd| bd.actions().len())
+            }),
             ShieldedPool::Ironwood,
         )?;
 
