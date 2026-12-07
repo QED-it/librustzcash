@@ -2374,6 +2374,7 @@ mod tests {
 
     #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     use {
+        super::DeferredPcztBuilder,
         crate::transaction::fees::zip317,
         nonempty::NonEmpty,
         orchard::{
@@ -2813,6 +2814,33 @@ mod tests {
         );
     }
 
+    /// At NuZsa the builders make V6 by default, so vZSA is built only on request.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn builders_default_to_v6_at_nu_zsa() {
+        let builder = Builder::new(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: None,
+                ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        assert_eq!(builder.tx_version, TxVersion::V6);
+
+        let deferred = DeferredPcztBuilder::new::<Infallible>(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BundlePadding::DEFAULT,
+            BundlePadding::DEFAULT,
+        )
+        .unwrap();
+        assert_eq!(deferred.tx_version, TxVersion::V6);
+    }
+
     /// The vZSA Ironwood slot carries the ZSA bundle, so a lower version proposed after an
     /// Ironwood output has been added must be refused rather than pair the two.
     #[test]
@@ -2829,6 +2857,9 @@ mod tests {
                 ironwood_padding: BundlePadding::DEFAULT,
             },
         );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
         let sk = orchard::keys::SpendingKey::from_bytes([7; 32]).unwrap();
         let recipient = orchard::keys::FullViewingKey::from(&sk)
             .address_at(0u32, orchard::keys::Scope::External);
@@ -3999,6 +4030,9 @@ mod tests {
                 ironwood_padding: BundlePadding::DEFAULT,
             },
         );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
 
         // Define two assets: one previously issued, one newly created
         let asset_1 = compute_asset_desc_hash(&NonEmpty::from_slice(b"This is Asset 1").unwrap());
@@ -4158,6 +4192,9 @@ mod tests {
                 ironwood_padding: BundlePadding::DEFAULT,
             },
         );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
 
         builder
             .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
@@ -4307,6 +4344,9 @@ mod tests {
                 ironwood_padding: BundlePadding::DEFAULT,
             },
         );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
 
         builder
             .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)

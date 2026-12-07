@@ -249,8 +249,9 @@ impl TxVersion {
             BranchId::Nu6_3 => TxVersion::V6,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => TxVersion::V6,
+            // vZSA is built only on request, so that code which does not know ZSA never builds it.
             #[cfg(zcash_unstable = "nuzsa")]
-            BranchId::NuZsa => TxVersion::VZsa,
+            BranchId::NuZsa => TxVersion::V6,
         }
     }
 
