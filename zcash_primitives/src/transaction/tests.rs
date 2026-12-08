@@ -41,6 +41,7 @@ use {
         components::{orchard::testing as orchard_testing, sapling::testing as sapling_testing},
         sighash_vzsa::vzsa_signature_hash,
     },
+    ::orchard::issuance::verify_issue_bundle_signature,
     blake2b_simd::Params,
     corez::io,
     zcash_protocol::TxId,
@@ -1289,6 +1290,11 @@ fn zsa_tx_format_and_digests() {
             vzsa_signature_hash(&txdata, &SignableInput::Shielded, &txid_parts).as_ref(),
             tv.sighash_shielded
         );
+
+        // The issuer signs the shielded sighash.
+        if let Some(bundle) = txdata.issue_bundle() {
+            verify_issue_bundle_signature(bundle, tv.sighash_shielded).unwrap();
+        }
     }
 }
 
