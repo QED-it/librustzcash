@@ -90,6 +90,9 @@ mod tests {
         local_consensus::LocalNetwork,
     };
 
+    #[cfg(zcash_unstable = "nuzsa")]
+    use crate::consensus::BranchId;
+
     #[test]
     fn regtest_nu_activation() {
         let expected_overwinter = BlockHeight::from_u32(1);
@@ -284,6 +287,82 @@ mod tests {
         assert_eq!(
             regtest.b58_script_address_prefix(),
             constants::regtest::B58_SCRIPT_ADDRESS_PREFIX
+        );
+    }
+
+    #[cfg(zcash_unstable = "nuzsa")]
+    #[test]
+    fn nu_zsa_heights() {
+        let nu6_3_height = BlockHeight::from_u32(10);
+        let nu7_height = BlockHeight::from_u32(11);
+        let nu_zsa_height = BlockHeight::from_u32(12);
+
+        let network_with_nu7 = LocalNetwork {
+            overwinter: Some(BlockHeight::from_u32(1)),
+            sapling: Some(BlockHeight::from_u32(2)),
+            blossom: Some(BlockHeight::from_u32(3)),
+            heartwood: Some(BlockHeight::from_u32(4)),
+            canopy: Some(BlockHeight::from_u32(5)),
+            nu5: Some(BlockHeight::from_u32(6)),
+            nu6: Some(BlockHeight::from_u32(7)),
+            nu6_1: Some(BlockHeight::from_u32(8)),
+            nu6_2: Some(BlockHeight::from_u32(9)),
+            nu6_3: Some(nu6_3_height),
+            nu7: Some(nu7_height),
+            nu_zsa: Some(nu_zsa_height),
+        };
+        let network_without_nu7 = LocalNetwork {
+            nu7: None,
+            ..network_with_nu7
+        };
+
+        // `Nu7` ends NU6.3, and `NuZsa` ends NU7.
+        assert_eq!(
+            BranchId::for_height(&network_with_nu7, nu6_3_height),
+            BranchId::Nu6_3
+        );
+        assert_eq!(
+            BranchId::for_height(&network_with_nu7, nu7_height),
+            BranchId::Nu7
+        );
+        assert_eq!(
+            BranchId::for_height(&network_with_nu7, nu_zsa_height),
+            BranchId::NuZsa
+        );
+        assert_eq!(
+            BranchId::Nu6_3.height_bounds(&network_with_nu7),
+            Some((nu6_3_height, Some(nu7_height)))
+        );
+        assert_eq!(
+            BranchId::Nu7.height_bounds(&network_with_nu7),
+            Some((nu7_height, Some(nu_zsa_height)))
+        );
+        assert_eq!(
+            BranchId::NuZsa.height_bounds(&network_with_nu7),
+            Some((nu_zsa_height, None))
+        );
+
+        // Without a height for `Nu7`, `NuZsa` ends NU6.3.
+        assert_eq!(
+            BranchId::for_height(&network_without_nu7, nu6_3_height),
+            BranchId::Nu6_3
+        );
+        assert_eq!(
+            BranchId::for_height(&network_without_nu7, nu7_height),
+            BranchId::Nu6_3
+        );
+        assert_eq!(
+            BranchId::for_height(&network_without_nu7, nu_zsa_height),
+            BranchId::NuZsa
+        );
+        assert_eq!(
+            BranchId::Nu6_3.height_bounds(&network_without_nu7),
+            Some((nu6_3_height, Some(nu_zsa_height)))
+        );
+        assert_eq!(BranchId::Nu7.height_bounds(&network_without_nu7), None);
+        assert_eq!(
+            BranchId::NuZsa.height_bounds(&network_without_nu7),
+            Some((nu_zsa_height, None))
         );
     }
 }

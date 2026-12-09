@@ -2089,6 +2089,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
 
         // The unwrap() here is safe because the txid hashing
         // of freeze() should be infalliable.
+        // For vZSA it fails on a Sapling or Orchard bundle, which the version check above refuses.
         Ok(BuildResult {
             transaction: authorized_tx.freeze().unwrap(),
             sapling_meta,

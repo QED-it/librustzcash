@@ -577,7 +577,7 @@ jobs:
             | sed 's/^/crates=/' >> "$GITHUB_OUTPUT"
 
   clippy-feature-combos:
-    name: Clippy (${{ matrix.crate }}, each feature${{ matrix.state == 'NuZSA' && ', NuZSA' || '' }})
+    name: Clippy (${{ matrix.crate }}, each feature${{ matrix.state != 'default' && format(', {0}', matrix.state) || '' }})
     needs: clippy-features-discover
     runs-on: ubuntu-latest
     strategy:
@@ -586,8 +586,11 @@ jobs:
         crate: ${{ fromJSON(needs.clippy-features-discover.outputs.crates) }}
         state:
           - default
+          - NU7
           - NuZSA
         include:
+          - state: NU7
+            rustflags: '--cfg zcash_unstable="nu7"'
           - state: NuZSA
             rustflags: '--cfg zcash_unstable="nu7" --cfg zcash_unstable="nuzsa"'
     env:
