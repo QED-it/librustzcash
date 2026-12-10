@@ -6,8 +6,7 @@ use alloc::vec::Vec;
 use crate::transaction::tests::data::zip_0244::TestVector;
 
 pub fn make_test_vectors() -> Vec<TestVector> {
-    // FIXME: Generated from QED-it/zcash-test-vectors - decide whether the link should point to the fork or upstream.
-    // From https://github.com/zcash/zcash-test-vectors/blob/master/zcash_test_vectors/orchard_zsa/digests.py
+    // From https://github.com/QED-it/zcash-test-vectors/blob/9f4d8146c3bcab276aae7d74854771bbc4fe181c/zcash_test_vectors/transaction_zsa.py
     vec![
         TestVector {
             tx: vec![
