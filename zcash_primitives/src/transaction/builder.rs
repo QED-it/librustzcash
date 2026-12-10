@@ -2,6 +2,7 @@
 
 use core::{cmp::Ordering, fmt};
 
+use corez::io;
 use rand_core::{CryptoRng, RngCore};
 
 use crate::rand_compat::Rng010;
@@ -92,6 +93,8 @@ pub enum Error<FE> {
     ChangeRequired(ZatBalance),
     /// An error occurred in computing the fees for a transaction.
     Fee(FeeError<FE>),
+    /// The transaction could not be serialized.
+    Transaction(io::Error),
     /// An overflow or underflow occurred when computing value balances
     Balance(BalanceError),
     /// An error occurred in constructing the transparent parts of a transaction.
@@ -164,6 +167,7 @@ impl<FE: fmt::Display> fmt::Display for Error<FE> {
             ),
             Error::Balance(e) => write!(f, "Invalid amount {e:?}"),
             Error::Fee(e) => write!(f, "An error occurred in fee calculation: {e}"),
+            Error::Transaction(err) => write!(f, "Could not serialize transaction: {err}"),
             Error::TransparentBuild(err) => err.fmt(f),
             Error::SaplingBuild(err) => err.fmt(f),
             Error::OrchardBuild(err) => write!(f, "{err:?}"),
@@ -976,7 +980,8 @@ impl<P, U> Builder<P, U> {
             ));
         }
 
-        // A required Orchard bundle is built even when empty, so it needs the slot too.
+        // A required Orchard bundle is built even when empty, so it needs the slot too. Gated on
+        // `nuzsa` so the non-ZSA build matches upstream, where V4 reports this case from `freeze`.
         #[cfg(zcash_unstable = "nuzsa")]
         if !orchard_available
             && self.orchard_builder.as_ref().is_some_and(|b| {
@@ -2087,11 +2092,8 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             issue_bundle,
         };
 
-        // The unwrap() here is safe because the txid hashing
-        // of freeze() should be infalliable.
-        // For vZSA it fails on a Sapling or Orchard bundle, which the version check above refuses.
         Ok(BuildResult {
-            transaction: authorized_tx.freeze().unwrap(),
+            transaction: authorized_tx.freeze().map_err(Error::Transaction)?,
             sapling_meta,
             orchard_meta,
             ironwood_meta,
