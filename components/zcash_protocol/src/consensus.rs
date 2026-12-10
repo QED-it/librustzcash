@@ -813,7 +813,7 @@ impl TryFrom<u32> for BranchId {
             #[cfg(zcash_unstable = "nu7")]
             0xffff_ffff => Ok(BranchId::Nu7),
             #[cfg(zcash_unstable = "nuzsa")]
-            0x7719_0ad8 => Ok(BranchId::NuZsa),
+            0xffff_5a53 => Ok(BranchId::NuZsa),
             _ => Err("Unknown consensus branch ID"),
         }
     }
@@ -835,11 +835,11 @@ impl From<BranchId> for u32 {
             BranchId::Nu6_3 => 0x37a5_165b,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => 0xffff_ffff,
-            // FIXME: a placeholder for the NuZSA branch ID, which is not assigned yet. It enters
-            // every vZSA transaction header and its sighash, so test vectors must be regenerated
-            // when it changes.
+            // The NuZSA branch ID assigned by the ZSA transaction format draft. It enters every
+            // vZSA transaction header and its sighash, so test vectors must be regenerated if it
+            // changes.
             #[cfg(zcash_unstable = "nuzsa")]
-            BranchId::NuZsa => 0x7719_0ad8,
+            BranchId::NuZsa => 0xffff_5a53,
         }
     }
 }
