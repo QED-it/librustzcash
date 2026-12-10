@@ -1157,6 +1157,10 @@ fn zsa_tx_format_and_digests() {
     ) -> (TransactionData<TestUnauthorized>, TxDigests<Blake2bHash>) {
         let tx = Transaction::read(&tv.tx[..], BranchId::NuZsa).unwrap();
 
+        let mut encoded = Vec::with_capacity(tv.tx.len());
+        tx.write(&mut encoded).unwrap();
+        assert_eq!(&encoded[..], &tv.tx[..]);
+
         assert_eq!(tx.txid.as_ref(), &tv.txid);
         assert_eq!(tx.auth_commitment().as_ref(), &tv.auth_digest);
 
