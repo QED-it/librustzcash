@@ -43,7 +43,15 @@ use {
         components::{orchard::testing as orchard_testing, sapling::testing as sapling_testing},
         sighash_vzsa::vzsa_signature_hash,
     },
-    ::orchard::issuance::verify_issue_bundle_signature,
+    ::orchard::{
+        Note, NoteVersion,
+        issuance::{
+            AssetRecord, Error::IncorrectRhoDerivation, ReferenceKeys, verify_issue_bundle,
+            verify_issue_bundle_actions,
+        },
+        note::{AssetBase, AssetId, RandomSeed, Rho},
+        value::NoteValue,
+    },
     blake2b_simd::Params,
     corez::io,
     zcash_protocol::TxId,
@@ -1294,11 +1302,61 @@ fn zsa_tx_format_and_digests() {
             tv.sighash_shielded
         );
 
-        // The issuer signs the shielded sighash.
+        // The issue bundle is valid: signed over the shielded sighash, with each Issue Note's rho
+        // derived from the first Ironwood nullifier (ZIP 227).
         if let Some(bundle) = txdata.issue_bundle() {
-            verify_issue_bundle_signature(bundle, tv.sighash_shielded).unwrap();
+            // A note-less Issue Action finalizes an Asset issued in an earlier transaction.
+            let noteless: Vec<_> = bundle
+                .actions()
+                .iter()
+                .filter(|a| a.notes().is_empty())
+                .map(|a| AssetBase::custom(&AssetId::new_v0(bundle.ik(), a.asset_desc_hash())))
+                .collect();
+            let earlier = |a: &AssetBase| noteless.contains(a).then(|| issued_earlier(*a));
+            let first = txdata.ironwood_bundle().unwrap().actions().first();
+            verify_issue_bundle(bundle, tv.sighash_shielded, earlier, first.nullifier()).unwrap();
         }
     }
+}
+
+/// The record of an Asset issued, and not finalized, in an earlier transaction.
+#[cfg(all(test, zcash_unstable = "nuzsa"))]
+fn issued_earlier(asset: AssetBase) -> AssetRecord {
+    // Only the reference note's value, recipient and asset are fixed; rho and rseed are arbitrary.
+    let rho = Rho::from_bytes(&Default::default()).unwrap();
+    let rseed = RandomSeed::from_bytes(Default::default(), &rho).unwrap();
+    let (recipient, zero) = (ReferenceKeys::recipient(), NoteValue::ZERO);
+    let note = Note::from_parts(recipient, zero, asset, rho, rseed, NoteVersion::ZSA);
+    AssetRecord::new(zero, false, note.unwrap())
+}
+
+/// Swapping two Issue Notes' rho values breaks their ZIP 227 derivation.
+#[cfg(zcash_unstable = "nuzsa")]
+#[test]
+fn zsa_issue_note_rho_is_bound_to_its_index() {
+    let read = |bytes: &[u8]| Transaction::read(bytes, BranchId::NuZsa).unwrap();
+    let (tv, rho0, rho1) = self::orchard_zsa_digests::make_test_vectors()
+        .into_iter()
+        .find_map(|tv| {
+            let tx = read(&tv.tx);
+            let [note0, note1, ..] = tx.issue_bundle()?.actions().first().notes() else {
+                return None;
+            };
+            Some((tv, note0.rho().to_bytes(), note1.rho().to_bytes()))
+        })
+        .expect("a vector whose first Issue Action has two notes");
+
+    let at = |rho: [u8; 32]| tv.tx.windows(rho.len()).position(|w| w == rho).unwrap();
+    let (i0, i1) = (at(rho0), at(rho1));
+    let mut swapped = tv.tx.clone();
+    swapped[i0..i0 + rho1.len()].copy_from_slice(&rho1);
+    swapped[i1..i1 + rho0.len()].copy_from_slice(&rho0);
+
+    // The swap breaks the signature, so verify the actions alone; they check rho first.
+    let tx = read(&swapped);
+    let nf = tx.ironwood_bundle().unwrap().actions().first().nullifier();
+    let err = verify_issue_bundle_actions(tx.issue_bundle().unwrap(), |_| None, nf).unwrap_err();
+    assert_eq!(err, IncorrectRhoDerivation);
 }
 
 #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
