@@ -980,7 +980,8 @@ impl<P, U> Builder<P, U> {
             ));
         }
 
-        // A required Orchard bundle is built even when empty, so it needs the slot too.
+        // A required Orchard bundle is built even when empty, so it needs the slot too. Gated on
+        // `nuzsa` so the non-ZSA build matches upstream, where V4 reports this case from `freeze`.
         #[cfg(zcash_unstable = "nuzsa")]
         if !orchard_available
             && self.orchard_builder.as_ref().is_some_and(|b| {
