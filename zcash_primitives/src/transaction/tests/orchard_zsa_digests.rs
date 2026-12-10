@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use crate::transaction::tests::data::zip_0244::TestVector;
 
 pub fn make_test_vectors() -> Vec<TestVector> {
-    // From https://github.com/QED-it/zcash-test-vectors/blob/edc6be0051389f8fa1e7b314d6d61eb22c4da449/zcash_test_vectors/transaction_zsa.py
+    // From https://github.com/QED-it/zcash-test-vectors/blob/7bfe04a142004043438290475926d291da3297f8/zcash_test_vectors/transaction_zsa.py
     vec![
         TestVector {
             tx: vec![
