@@ -18,7 +18,7 @@ use {
     zcash_script::script,
 };
 
-#[cfg(all(test, not(zcash_unstable = "nu7")))]
+#[cfg(all(test, any(not(zcash_unstable = "nu7"), zcash_unstable = "nuzsa")))]
 use proptest::{strategy::ValueTree, test_runner::TestRunner};
 
 #[cfg(all(test, not(zcash_unstable = "nu7")))]
@@ -35,8 +35,18 @@ use {
 
 #[cfg(all(test, zcash_unstable = "nu7", feature = "zip-233"))]
 use crate::transaction::sighash_v6::v6_signature_hash;
-#[cfg(all(test, zcash_unstable = "nuzsa", feature = "zip-233"))]
-use crate::transaction::sighash_vzsa::vzsa_signature_hash;
+
+#[cfg(all(test, zcash_unstable = "nuzsa"))]
+use {
+    crate::transaction::{
+        Authorized,
+        components::{orchard::testing as orchard_testing, sapling::testing as sapling_testing},
+        sighash_vzsa::vzsa_signature_hash,
+    },
+    blake2b_simd::Params,
+    corez::io,
+    zcash_protocol::TxId,
+};
 
 #[cfg(any(test, feature = "test-dependencies"))]
 pub mod data;
@@ -1395,4 +1405,104 @@ fn empty_ironwood_auth_digest_domain() {
         BlockTxCommitmentDigester.digest_ironwood(TxVersion::V6, None),
         hash_bundle_auth_empty(ValuePool::Ironwood, OrchardTxVersion::V6).unwrap()
     );
+}
+
+/// An empty vZSA transaction commits to the four txid nodes and the three auth nodes of the ZSA
+/// format draft, without the Sapling and Orchard nodes. Its shielded sighash equals its txid.
+#[cfg(zcash_unstable = "nuzsa")]
+#[test]
+fn vzsa_empty_digests_omit_sapling_and_orchard() {
+    fn empty_hash(personal: &[u8; 16]) -> Blake2bHash {
+        Params::new().hash_length(32).personal(personal).hash(&[])
+    }
+    fn root(prefix: &[u8; 12], nodes: &[Blake2bHash]) -> Blake2bHash {
+        let mut personal = [0; 16];
+        personal[..12].copy_from_slice(prefix);
+        personal[12..].copy_from_slice(&u32::from(BranchId::NuZsa).to_le_bytes());
+        let mut h = Params::new().hash_length(32).personal(&personal).to_state();
+        for node in nodes {
+            h.update(node.as_bytes());
+        }
+        h.finalize()
+    }
+
+    fn empty_vzsa<A: Authorization>() -> TransactionData<A> {
+        TransactionData::from_parts_vzsa(BranchId::NuZsa, 0, 0u32.into(), None, None, None)
+    }
+
+    let tx_data = empty_vzsa::<TestUnauthorized>();
+    let txid_parts = tx_data.digest(TxIdDigester);
+    let sighash = vzsa_signature_hash(&tx_data, &SignableInput::Shielded, &txid_parts);
+    let tx = empty_vzsa::<Authorized>().freeze().unwrap();
+
+    let expected_txid = root(
+        b"ZcashTxHash_",
+        &[
+            txid_parts.header_digest,
+            empty_hash(b"ZTxIdTranspaHash"),
+            empty_hash(b"ZTxIdIronwdH_zsa"),
+            empty_hash(b"ZTxIdSAIssueHash"),
+        ],
+    );
+    assert_eq!(&tx.txid().as_ref()[..], expected_txid.as_bytes());
+    assert_eq!(sighash, expected_txid);
+
+    let expected_auth = root(
+        b"ZTxAuthHash_",
+        &[
+            empty_hash(b"ZTxAuthTransHash"),
+            empty_hash(b"ZTxAuthIrnH__zsa"),
+            empty_hash(b"ZTxAuthIssH__zsa"),
+        ],
+    );
+    assert_eq!(tx.auth_commitment(), expected_auth);
+}
+
+/// The vZSA format has no Sapling or Orchard slot, so neither `freeze` nor `write` accepts a vZSA
+/// transaction that holds such a bundle.
+#[cfg(zcash_unstable = "nuzsa")]
+#[test]
+fn vzsa_refuses_sapling_and_orchard_bundles() {
+    fn empty_vzsa() -> TransactionData<Authorized> {
+        TransactionData::from_parts_vzsa(BranchId::NuZsa, 0, 0u32.into(), None, None, None)
+    }
+    fn assert_refused(tx_data: TransactionData<Authorized>) {
+        let tx = Transaction {
+            txid: TxId::from_bytes([0; 32]),
+            data: tx_data,
+        };
+        assert_eq!(
+            tx.write(&mut Vec::new()).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            tx.into_data().freeze().unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+
+    let mut runner = TestRunner::default();
+    let sapling_bundle = core::iter::repeat_with(|| {
+        sapling_testing::arb_bundle()
+            .new_tree(&mut runner)
+            .unwrap()
+            .current()
+    })
+    .find_map(|bundle| bundle)
+    .unwrap();
+    let orchard_bundle = orchard_testing::rebuild_with_version(
+        orchard_testing::arb_bundle(1)
+            .new_tree(&mut runner)
+            .unwrap()
+            .current(),
+        orchard::bundle::BundleVersion::orchard_v3(),
+    );
+
+    let mut with_sapling = empty_vzsa();
+    with_sapling.sapling_bundle = Some(sapling_bundle);
+    assert_refused(with_sapling);
+
+    let mut with_orchard = empty_vzsa();
+    with_orchard.orchard_bundle = Some(orchard_bundle);
+    assert_refused(with_orchard);
 }

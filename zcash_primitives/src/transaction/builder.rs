@@ -2,6 +2,7 @@
 
 use core::{cmp::Ordering, fmt};
 
+use corez::io;
 use rand_core::{CryptoRng, RngCore};
 
 use crate::rand_compat::Rng010;
@@ -92,6 +93,8 @@ pub enum Error<FE> {
     ChangeRequired(ZatBalance),
     /// An error occurred in computing the fees for a transaction.
     Fee(FeeError<FE>),
+    /// The transaction could not be serialized.
+    Transaction(io::Error),
     /// An overflow or underflow occurred when computing value balances
     Balance(BalanceError),
     /// An error occurred in constructing the transparent parts of a transaction.
@@ -164,6 +167,7 @@ impl<FE: fmt::Display> fmt::Display for Error<FE> {
             ),
             Error::Balance(e) => write!(f, "Invalid amount {e:?}"),
             Error::Fee(e) => write!(f, "An error occurred in fee calculation: {e}"),
+            Error::Transaction(err) => write!(f, "Could not serialize transaction: {err}"),
             Error::TransparentBuild(err) => err.fmt(f),
             Error::SaplingBuild(err) => err.fmt(f),
             Error::OrchardBuild(err) => write!(f, "{err:?}"),
@@ -969,6 +973,27 @@ impl<P, U> Builder<P, U> {
 
         let orchard_available = version.has_orchard() && self.consensus_branch_id.has_orchard();
         if !orchard_available && self.orchard_in_use() {
+            return Err(Error::TargetIncompatible(
+                self.consensus_branch_id,
+                version,
+                Some(PoolType::ORCHARD),
+            ));
+        }
+
+        // A required Orchard bundle is built even when empty, so it needs the slot too. Gated on
+        // `nuzsa` so the non-ZSA build matches upstream, where V4 reports this case from `freeze`.
+        #[cfg(zcash_unstable = "nuzsa")]
+        if !orchard_available
+            && self.orchard_builder.as_ref().is_some_and(|b| {
+                matches!(
+                    b.bundle_type(),
+                    orchard::builder::BundleType::Transactional {
+                        bundle_required: true,
+                        ..
+                    }
+                )
+            })
+        {
             return Err(Error::TargetIncompatible(
                 self.consensus_branch_id,
                 version,
@@ -2067,10 +2092,8 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             issue_bundle,
         };
 
-        // The unwrap() here is safe because the txid hashing
-        // of freeze() should be infalliable.
         Ok(BuildResult {
-            transaction: authorized_tx.freeze().unwrap(),
+            transaction: authorized_tx.freeze().map_err(Error::Transaction)?,
             sapling_meta,
             orchard_meta,
             ironwood_meta,
@@ -2367,7 +2390,7 @@ mod tests {
         },
         shardtree::{ShardTree, store::memory::MemoryShardStore},
         zcash_note_encryption::try_note_decryption,
-        zcash_protocol::memo::Memo,
+        zcash_protocol::{PoolType, memo::Memo},
     };
 
     /// This is a helper function for testing that indicates no assets are newly created.
@@ -2827,6 +2850,93 @@ mod tests {
                 BranchId::NuZsa,
                 TxVersion::V6,
                 None
+            ))
+        );
+    }
+
+    /// vZSA has no Sapling or Orchard slot, so an output to either pool makes it incompatible.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn vzsa_rejects_sapling_and_orchard_outputs() {
+        let build_config = BuildConfig::Standard {
+            sapling_anchor: Some(sapling::Anchor::empty_tree()),
+            orchard_anchor: Some(orchard::Anchor::empty_tree()),
+            ironwood_anchor: None,
+            orchard_padding: BundlePadding::DEFAULT,
+            ironwood_padding: BundlePadding::DEFAULT,
+        };
+        let sapling_recipient = ExtendedSpendingKey::master(&[])
+            .expect("the derivation path yields a valid key")
+            .to_diversifiable_full_viewing_key()
+            .default_address()
+            .1;
+        // The v3 Orchard pool forbids cross-address outputs, so the Orchard output is change.
+        let orchard_fvk = FullViewingKey::from(&SpendingKey::from_bytes([7; 32]).unwrap());
+        let orchard_recipient = orchard_fvk.address_at(0u32, Scope::Internal);
+
+        let mut builder = Builder::new(nu_zsa_test_network(), 11u32.into(), build_config.clone());
+        builder
+            .add_sapling_output::<Infallible>(
+                None,
+                sapling_recipient,
+                Zatoshis::const_from_u64(10_000),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        assert_matches!(
+            builder.propose_version::<Infallible>(TxVersion::VZsa),
+            Err(Error::TargetIncompatible(
+                BranchId::NuZsa,
+                TxVersion::VZsa,
+                Some(PoolType::SAPLING)
+            ))
+        );
+
+        let mut builder = Builder::new(nu_zsa_test_network(), 11u32.into(), build_config);
+        builder
+            .add_orchard_change_output::<Infallible>(
+                orchard_fvk,
+                None,
+                orchard_recipient,
+                Zatoshis::const_from_u64(10_000),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        assert_matches!(
+            builder.propose_version::<Infallible>(TxVersion::VZsa),
+            Err(Error::TargetIncompatible(
+                BranchId::NuZsa,
+                TxVersion::VZsa,
+                Some(PoolType::ORCHARD)
+            ))
+        );
+    }
+
+    /// A required Orchard bundle is built even without outputs, so vZSA refuses it too.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn vzsa_rejects_a_required_orchard_bundle() {
+        let builder = Builder::new(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: Some(orchard::Anchor::empty_tree()),
+                ironwood_anchor: None,
+                orchard_padding: BundlePadding {
+                    bundle_required: true,
+                    pad_to_minimum: None,
+                },
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+
+        assert_matches!(
+            builder.check_version_compatibility::<Infallible>(TxVersion::VZsa),
+            Err(Error::TargetIncompatible(
+                BranchId::NuZsa,
+                TxVersion::VZsa,
+                Some(PoolType::ORCHARD)
             ))
         );
     }
