@@ -1082,8 +1082,8 @@ pub fn send_max_fee_overflow_is_an_error<T: ShieldedPoolTester>(
             _sapling_output_count: usize,
             _orchard_action_count: usize,
             _ironwood_action_count: usize,
-            #[cfg(zcash_unstable = "nu7")] _asset_creation_count: usize,
-            #[cfg(zcash_unstable = "nu7")] _total_issue_note_count: usize,
+            #[cfg(zcash_unstable = "nuzsa")] _asset_creation_count: usize,
+            #[cfg(zcash_unstable = "nuzsa")] _total_issue_note_count: usize,
         ) -> Result<Zatoshis, Self::Error> {
             Ok(Zatoshis::const_from_u64(MAX_MONEY))
         }
@@ -7161,7 +7161,7 @@ fn build_transparent_coinbase_tx(
             &LocalTxProver::bundled(),
             // unused internally
             &StandardFeeRule::Zip317,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             crate::no_new_assets,
         )
         .unwrap()
@@ -8996,14 +8996,14 @@ where
     assert_eq!(decoded.proposed_version(), Some(TxVersion::V5));
 
     // A version 7 request survives the same round-trip.
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     {
-        let mut v7_proto = crate::proto::proposal::Proposal::from_standard_proposal(&proposal);
-        v7_proto.proposed_version = Some(TxVersion::V7.header());
-        let decoded_v7 = v7_proto
+        let mut vzsa_proto = crate::proto::proposal::Proposal::from_standard_proposal(&proposal);
+        vzsa_proto.proposed_version = Some(TxVersion::VZsa.header());
+        let decoded_vzsa = vzsa_proto
             .try_into_standard_proposal(&network, st.wallet())
             .expect("a proposal that requests version 7 decodes");
-        assert_eq!(decoded_v7.proposed_version(), Some(TxVersion::V7));
+        assert_eq!(decoded_vzsa.proposed_version(), Some(TxVersion::VZsa));
     }
 
     // A proposal serialized without the field (as an older serializer produced) decodes with no

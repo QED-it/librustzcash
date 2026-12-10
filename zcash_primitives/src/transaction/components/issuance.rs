@@ -1,4 +1,4 @@
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 use {
     crate::{
         encoding::{ReadBytesExt, WriteBytesExt},
@@ -17,8 +17,8 @@ use {
     zcash_encoding::{CompactSize, Vector},
 };
 
-/// Reads an [`IssueBundle`] from a v7 transaction format.
-#[cfg(zcash_unstable = "nu7")]
+/// Reads an [`IssueBundle`] from a vZSA transaction format.
+#[cfg(zcash_unstable = "nuzsa")]
 pub fn read_bundle<R: Read>(mut reader: R) -> io::Result<Option<IssueBundle<Signed>>> {
     let issuer_bytes = Vector::read(&mut reader, |r| r.read_u8())?;
     if issuer_bytes.is_empty() {
@@ -54,7 +54,7 @@ pub fn read_bundle<R: Read>(mut reader: R) -> io::Result<Option<IssueBundle<Sign
     }
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn read_authorization<R: Read>(mut reader: R) -> io::Result<Signed> {
     let sighash_info_bytes = Vector::read(&mut reader, |r| r.read_u8())?;
     let sighash_kind = issue_sighash_kind_from_info(sighash_info_bytes.as_slice()).ok_or(
@@ -72,7 +72,7 @@ fn read_authorization<R: Read>(mut reader: R) -> io::Result<Signed> {
     Ok(Signed::new(BIP340IssueAuthSig::new(sighash_kind, sig)))
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn read_action<R: Read>(
     mut reader: R,
     ik: &IssueValidatingKey<ZSASchnorr>,
@@ -99,7 +99,7 @@ fn read_action<R: Read>(
     Ok(action)
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub fn read_note<R: Read>(mut reader: R, asset: AssetBase) -> io::Result<Note> {
     let recipient = read_recipient(&mut reader)?;
     let mut value_bytes = [0u8; 8];
@@ -119,7 +119,7 @@ pub fn read_note<R: Read>(mut reader: R, asset: AssetBase) -> io::Result<Note> {
     .ok_or(Error::new(ErrorKind::InvalidData, "Invalid note"))
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn read_rho<R: Read>(mut reader: R) -> io::Result<Rho> {
     let mut bytes = [0u8; 32];
     reader.read_exact(&mut bytes)?;
@@ -129,7 +129,7 @@ fn read_rho<R: Read>(mut reader: R) -> io::Result<Rho> {
     ))
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn read_recipient<R: Read>(mut reader: R) -> io::Result<Address> {
     let mut bytes = [0u8; 43];
     reader.read_exact(&mut bytes)?;
@@ -139,7 +139,7 @@ fn read_recipient<R: Read>(mut reader: R) -> io::Result<Address> {
     ))
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub(crate) fn read_asset<R: Read>(reader: &mut R) -> io::Result<AssetBase> {
     let mut bytes = [0u8; 32];
     reader.read_exact(&mut bytes)?;
@@ -147,7 +147,7 @@ pub(crate) fn read_asset<R: Read>(reader: &mut R) -> io::Result<AssetBase> {
         .ok_or(Error::new(ErrorKind::InvalidData, "Invalid asset"))
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn read_rseed<R: Read>(mut reader: R, nullifier: &Rho) -> io::Result<RandomSeed> {
     let mut bytes = [0u8; 32];
     reader.read_exact(&mut bytes)?;
@@ -155,8 +155,8 @@ fn read_rseed<R: Read>(mut reader: R, nullifier: &Rho) -> io::Result<RandomSeed>
         .ok_or(Error::new(ErrorKind::InvalidData, "Invalid rseed"))
 }
 
-/// Writes an [`IssueBundle`] in the v7 transaction format.
-#[cfg(zcash_unstable = "nu7")]
+/// Writes an [`IssueBundle`] in the vZSA transaction format.
+#[cfg(zcash_unstable = "nuzsa")]
 pub fn write_bundle<W: Write>(
     bundle: Option<&IssueBundle<Signed>>,
     mut writer: W,
@@ -182,7 +182,7 @@ pub fn write_bundle<W: Write>(
     Ok(())
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 fn write_action<W: Write>(mut writer: &mut W, action: &IssueAction) -> io::Result<()> {
     writer.write_all(action.asset_desc_hash())?;
     Vector::write(&mut writer, action.notes(), write_note)?;
@@ -190,7 +190,7 @@ fn write_action<W: Write>(mut writer: &mut W, action: &IssueAction) -> io::Resul
     Ok(())
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub fn write_note<W: Write>(writer: &mut W, note: &Note) -> io::Result<()> {
     writer.write_all(&note.recipient().to_raw_address_bytes())?;
     writer.write_all(&note.value().to_bytes())?;
@@ -199,7 +199,7 @@ pub fn write_note<W: Write>(writer: &mut W, note: &Note) -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 pub trait MapIssueAuth<A: IssueAuth, B: IssueAuth> {
     fn map_issue_authorization(&self, a: A) -> B;
 }
@@ -210,7 +210,7 @@ pub trait MapIssueAuth<A: IssueAuth, B: IssueAuth> {
 /// authorization of a subset of the transaction's bundles.
 ///
 /// [`TransactionData::map_authorization`]: crate::transaction::TransactionData::map_authorization
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 impl MapIssueAuth<Signed, Signed> for () {
     fn map_issue_authorization(&self, a: Signed) -> Signed {
         a
@@ -265,7 +265,7 @@ pub mod testing {
     pub fn arb_bundle_for_version(
         v: TxVersion,
     ) -> impl Strategy<Value = Option<IssueBundle<Signed>>> {
-        if v.has_orchard_zsa() {
+        if v.supports_zsa() {
             Strategy::boxed((1usize..100).prop_flat_map(|n| prop::option::of(arb_issue_bundle(n))))
         } else {
             Strategy::boxed(Just(None))

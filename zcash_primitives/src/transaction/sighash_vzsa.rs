@@ -4,10 +4,10 @@ use ::transparent::sighash::TransparentAuthorizingContext;
 
 use crate::transaction::{
     Authorization, TransactionData, TxDigests, sighash::SignableInput,
-    sighash_v5::transparent_sig_digest, txid::to_hash_v7,
+    sighash_v5::transparent_sig_digest, txid::to_hash_vzsa,
 };
 
-pub fn v7_signature_hash<
+pub fn vzsa_signature_hash<
     TA: TransparentAuthorizingContext,
     A: Authorization<TransparentAuth = TA>,
 >(
@@ -22,7 +22,7 @@ pub fn v7_signature_hash<
         txid_parts.transparent_digests.is_some()
     );
 
-    to_hash_v7(
+    to_hash_vzsa(
         tx.consensus_branch_id,
         txid_parts.header_digest,
         transparent_sig_digest(

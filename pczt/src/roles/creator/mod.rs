@@ -121,6 +121,8 @@ impl Creator {
             BranchId::Nu6_3 => (V6_TX_VERSION, V6_VERSION_GROUP_ID),
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => (V6_TX_VERSION, V6_VERSION_GROUP_ID),
+            #[cfg(zcash_unstable = "nuzsa")]
+            BranchId::NuZsa => (V6_TX_VERSION, V6_VERSION_GROUP_ID),
         };
 
         Ok(Self {
@@ -292,9 +294,9 @@ impl Creator {
         let tx_version = match parts.version {
             zcash_primitives::transaction::TxVersion::Sprout(_)
             | zcash_primitives::transaction::TxVersion::V3 => None,
-            // FIXME: PCZT builds no ZSA bundle, so it cannot represent a v7 transaction.
-            #[cfg(zcash_unstable = "nu7")]
-            zcash_primitives::transaction::TxVersion::V7 => None,
+            // FIXME: PCZT builds no ZSA bundle, so it cannot represent a vZSA transaction.
+            #[cfg(zcash_unstable = "nuzsa")]
+            zcash_primitives::transaction::TxVersion::VZsa => None,
             zcash_primitives::transaction::TxVersion::V4 => Some(V4_TX_VERSION),
             zcash_primitives::transaction::TxVersion::V5 => Some(V5_TX_VERSION),
             zcash_primitives::transaction::TxVersion::V6 => Some(V6_TX_VERSION),

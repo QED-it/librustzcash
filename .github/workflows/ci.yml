@@ -53,10 +53,10 @@ jobs:
           ${{
             fromJSON(
               github.event_name == 'schedule'
-              && '["transparent", "transparent-inputs-only", "transparent-key-encoding-only", "Sapling-only", "Orchard", "all-pools", "all-features", "NU7"]'
+              && '["transparent", "transparent-inputs-only", "transparent-key-encoding-only", "Sapling-only", "Orchard", "all-pools", "all-features", "NU7", "NuZSA"]'
               || (
                 github.event_name == 'pull_request'
-                && '["all-features"]'
+                && '["all-features", "NuZSA"]'
                 || '["transparent", "transparent-inputs-only", "transparent-key-encoding-only", "Sapling-only", "Orchard", "all-pools", "all-features"]'
               )
             )
@@ -67,8 +67,8 @@ jobs:
             os: ${{ vars.UBUNTU_LARGE_RUNNER || 'ubuntu-latest' }}
 
     env:
-      RUSTFLAGS: ${{ matrix.state == 'NU7' && '--cfg zcash_unstable="nu7"' || '' }}
-      RUSTDOCFLAGS: ${{ matrix.state == 'NU7' && '--cfg zcash_unstable="nu7"' || '' }}
+      RUSTFLAGS: ${{ matrix.state == 'NU7' && '--cfg zcash_unstable="nu7"' || (matrix.state == 'NuZSA' && '--cfg zcash_unstable="nu7" --cfg zcash_unstable="nuzsa"' || '') }}
+      RUSTDOCFLAGS: ${{ matrix.state == 'NU7' && '--cfg zcash_unstable="nu7"' || (matrix.state == 'NuZSA' && '--cfg zcash_unstable="nu7" --cfg zcash_unstable="nuzsa"' || '') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -80,7 +80,7 @@ jobs:
           transparent-pool: ${{ matrix.state == 'transparent' }}
           orchard-pool: ${{ matrix.state == 'Orchard' }}
           all-pools: ${{ matrix.state == 'all-pools' }}
-          all-features: ${{ matrix.state == 'all-features' || matrix.state == 'NU7' }}
+          all-features: ${{ matrix.state == 'all-features' || matrix.state == 'NU7' || matrix.state == 'NuZSA' }}
           extra-features: >-
             ${{
               matrix.state == 'transparent-inputs-only'
@@ -94,8 +94,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: msrv
-          # NU7 has a distinct RUSTFLAGS-derived cache key.
-          save-if: ${{ matrix.state == 'all-features' || matrix.state == 'NU7' }}
+          # NU7 and NuZSA have distinct RUSTFLAGS-derived cache keys.
+          save-if: ${{ matrix.state == 'all-features' || matrix.state == 'NU7' || matrix.state == 'NuZSA' }}
       - name: Run tests
         shell: bash
         env:
@@ -183,7 +183,7 @@ jobs:
           ${{
             fromJSON(
               github.event_name == 'schedule'
-              && '["all-features", "NU7"]'
+              && '["all-features", "NU7", "NuZSA"]'
               || '["all-features"]'
             )
           }}
@@ -197,10 +197,12 @@ jobs:
         exclude:
           - target: macOS
             state: NU7
+          - target: macOS
+            state: NuZSA
 
     env:
-      RUSTFLAGS: ${{ matrix.state == 'NU7' && '--cfg zcash_unstable="nu7"' || '' }}
-      RUSTDOCFLAGS: ${{ matrix.state == 'NU7' && '--cfg zcash_unstable="nu7"' || '' }}
+      RUSTFLAGS: ${{ matrix.state == 'NU7' && '--cfg zcash_unstable="nu7"' || (matrix.state == 'NuZSA' && '--cfg zcash_unstable="nu7" --cfg zcash_unstable="nuzsa"' || '') }}
+      RUSTDOCFLAGS: ${{ matrix.state == 'NU7' && '--cfg zcash_unstable="nu7"' || (matrix.state == 'NuZSA' && '--cfg zcash_unstable="nu7" --cfg zcash_unstable="nuzsa"' || '') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,7 +215,7 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           shared-key: msrv
-          save-if: ${{ matrix.state == 'all-features' || matrix.state == 'NU7' }}
+          save-if: ${{ matrix.state == 'all-features' || matrix.state == 'NU7' || matrix.state == 'NuZSA' }}
       - name: Run tests
         shell: bash
         env:
@@ -242,7 +244,7 @@ jobs:
           ${{
             fromJSON(
               github.event_name == 'schedule'
-              && '["all-pools", "NU7"]'
+              && '["all-pools", "NU7", "NuZSA"]'
               || '["all-pools"]'
             )
           }}
@@ -253,6 +255,8 @@ jobs:
 
           - state: NU7
             rustflags: '--cfg zcash_unstable="nu7"'
+          - state: NuZSA
+            rustflags: '--cfg zcash_unstable="nu7" --cfg zcash_unstable="nuzsa"'
 
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
@@ -573,7 +577,7 @@ jobs:
             | sed 's/^/crates=/' >> "$GITHUB_OUTPUT"
 
   clippy-feature-combos:
-    name: Clippy (${{ matrix.crate }}, each feature${{ matrix.state == 'NU7' && ', NU7' || '' }})
+    name: Clippy (${{ matrix.crate }}, each feature${{ matrix.state != 'default' && format(', {0}', matrix.state) || '' }})
     needs: clippy-features-discover
     runs-on: ubuntu-latest
     strategy:
@@ -583,9 +587,12 @@ jobs:
         state:
           - default
           - NU7
+          - NuZSA
         include:
           - state: NU7
             rustflags: '--cfg zcash_unstable="nu7"'
+          - state: NuZSA
+            rustflags: '--cfg zcash_unstable="nu7" --cfg zcash_unstable="nuzsa"'
     env:
       RUSTFLAGS: ${{ matrix.rustflags }}
     steps:

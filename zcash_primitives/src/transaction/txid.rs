@@ -28,7 +28,7 @@ use crate::{
 #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
 use zcash_protocol::value::Zatoshis;
 
-#[cfg(zcash_unstable = "nu7")]
+#[cfg(zcash_unstable = "nuzsa")]
 use {
     crate::sighash_versioning::issue_sighash_kind_to_info,
     crate::transaction::TRANSPARENT_SIGHASH_INFO_V0,
@@ -72,8 +72,8 @@ fn sapling_spends_noncompact_personalization(version: TxVersion) -> &'static [u8
             ZCASH_SAPLING_SPENDS_NONCOMPACT_HASH_PERSONALIZATION
         }
         TxVersion::V6 => ZCASH_SAPLING_SPENDS_V6_NONCOMPACT_HASH_PERSONALIZATION,
-        #[cfg(zcash_unstable = "nu7")]
-        TxVersion::V7 => ZCASH_SAPLING_SPENDS_V6_NONCOMPACT_HASH_PERSONALIZATION,
+        #[cfg(zcash_unstable = "nuzsa")]
+        TxVersion::VZsa => ZCASH_SAPLING_SPENDS_V6_NONCOMPACT_HASH_PERSONALIZATION,
     }
 }
 
@@ -83,8 +83,8 @@ fn sapling_auth_personalization(version: TxVersion) -> &'static [u8; 16] {
             ZCASH_SAPLING_SIGS_HASH_PERSONALIZATION
         }
         TxVersion::V6 => ZCASH_SAPLING_V6_SIGS_HASH_PERSONALIZATION,
-        #[cfg(zcash_unstable = "nu7")]
-        TxVersion::V7 => ZCASH_SAPLING_V6_SIGS_HASH_PERSONALIZATION,
+        #[cfg(zcash_unstable = "nuzsa")]
+        TxVersion::VZsa => ZCASH_SAPLING_V6_SIGS_HASH_PERSONALIZATION,
     }
 }
 
@@ -92,8 +92,8 @@ fn sapling_auth_includes_anchor(version: TxVersion) -> bool {
     match version {
         TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 | TxVersion::V5 => false,
         TxVersion::V6 => true,
-        #[cfg(zcash_unstable = "nu7")]
-        TxVersion::V7 => true,
+        #[cfg(zcash_unstable = "nuzsa")]
+        TxVersion::VZsa => true,
     }
 }
 
@@ -108,16 +108,16 @@ fn orchard_commitment_domain(version: TxVersion) -> (ValuePool, OrchardTxVersion
             (ValuePool::Orchard, OrchardTxVersion::V5)
         }
         TxVersion::V6 => (ValuePool::Orchard, OrchardTxVersion::V6),
-        #[cfg(zcash_unstable = "nu7")]
-        TxVersion::V7 => (ValuePool::Orchard, OrchardTxVersion::V6),
+        #[cfg(zcash_unstable = "nuzsa")]
+        TxVersion::VZsa => (ValuePool::Orchard, OrchardTxVersion::V6),
     }
 }
 
-/// The Ironwood-slot commitment domain for a transaction version: the ZSA format in v7, the
+/// The Ironwood-slot commitment domain for a transaction version: the ZSA format in vZSA, the
 /// Ironwood v6 format otherwise.
 fn ironwood_domain(version: TxVersion) -> (ValuePool, OrchardTxVersion) {
-    #[cfg(zcash_unstable = "nu7")]
-    if version.has_orchard_zsa() {
+    #[cfg(zcash_unstable = "nuzsa")]
+    if version.supports_zsa() {
         return (ValuePool::Ironwood, OrchardTxVersion::ZSA);
     }
     let _ = version;
@@ -193,8 +193,8 @@ pub(crate) fn hash_sapling_spends<A: sapling::bundle::Authorization>(
             let write_anchor = match version {
                 TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 | TxVersion::V5 => true,
                 TxVersion::V6 => false,
-                #[cfg(zcash_unstable = "nu7")]
-                TxVersion::V7 => false,
+                #[cfg(zcash_unstable = "nuzsa")]
+                TxVersion::VZsa => false,
             };
             if write_anchor {
                 nh.write_all(&s_spend.anchor().to_repr()).unwrap();
@@ -335,7 +335,7 @@ impl<A: Authorization> TransactionDigest<A> for TxIdDigester {
     type OrchardDigest = Option<Blake2bHash>;
     type IronwoodDigest = Option<Blake2bHash>;
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     type IssueDigest = Option<Blake2bHash>;
 
     type Digest = TxDigests<Blake2bHash>;
@@ -360,7 +360,7 @@ impl<A: Authorization> TransactionDigest<A> for TxIdDigester {
 
     fn digest_transparent(
         &self,
-        #[cfg(zcash_unstable = "nu7")] _version: TxVersion,
+        #[cfg(zcash_unstable = "nuzsa")] _version: TxVersion,
         transparent_bundle: Option<&transparent::Bundle<A::TransparentAuth>>,
     ) -> Self::TransparentDigest {
         transparent_bundle.map(transparent_digests)
@@ -389,10 +389,10 @@ impl<A: Authorization> TransactionDigest<A> for TxIdDigester {
 
     fn digest_ironwood(
         &self,
-        #[cfg(zcash_unstable = "nu7")] version: TxVersion,
+        #[cfg(zcash_unstable = "nuzsa")] version: TxVersion,
         ironwood_bundle: Option<&orchard::Bundle<A::OrchardAuth, ZatBalance>>,
     ) -> Self::IronwoodDigest {
-        #[cfg(not(zcash_unstable = "nu7"))]
+        #[cfg(not(zcash_unstable = "nuzsa"))]
         let version = TxVersion::V6;
         let (_, tx_version) = ironwood_domain(version);
         ironwood_bundle.map(|b| {
@@ -402,7 +402,7 @@ impl<A: Authorization> TransactionDigest<A> for TxIdDigester {
         })
     }
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     fn digest_issue(&self, issue_bundle: Option<&IssueBundle<A::IssueAuth>>) -> Self::IssueDigest {
         issue_bundle.map(|b| b.commitment().0)
     }
@@ -414,7 +414,7 @@ impl<A: Authorization> TransactionDigest<A> for TxIdDigester {
         sapling_digest: Self::SaplingDigest,
         orchard_digest: Self::OrchardDigest,
         ironwood_digest: Self::IronwoodDigest,
-        #[cfg(zcash_unstable = "nu7")] issue_digest: Self::IssueDigest,
+        #[cfg(zcash_unstable = "nuzsa")] issue_digest: Self::IssueDigest,
     ) -> Self::Digest {
         TxDigests {
             header_digest,
@@ -422,7 +422,7 @@ impl<A: Authorization> TransactionDigest<A> for TxIdDigester {
             sapling_digest,
             orchard_digest,
             ironwood_digest,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             issue_digest,
         }
     }
@@ -465,9 +465,9 @@ pub(crate) fn to_hash(
     h.finalize()
 }
 
-/// Hashes the transaction component digests shared by the v6 and v7 transaction formats,
-/// returning the unfinalized state so that v7 can append its issuance digest.
-fn to_hash_v6_v7(
+/// Hashes the transaction component digests shared by the v6 and vZSA transaction formats,
+/// returning the unfinalized state so that vZSA can append its issuance digest.
+fn to_hash_v6_vzsa(
     txversion: TxVersion,
     consensus_branch_id: BranchId,
     header_digest: Blake2bHash,
@@ -523,7 +523,7 @@ pub(crate) fn to_hash_v6(
     orchard_digest: Option<Blake2bHash>,
     ironwood_digest: Option<Blake2bHash>,
 ) -> Blake2bHash {
-    to_hash_v6_v7(
+    to_hash_v6_vzsa(
         TxVersion::V6,
         consensus_branch_id,
         header_digest,
@@ -535,9 +535,9 @@ pub(crate) fn to_hash_v6(
     .finalize()
 }
 
-/// Like [`to_hash_v6`], but appends the issuance bundle digest that v7 transactions carry.
-#[cfg(zcash_unstable = "nu7")]
-pub(crate) fn to_hash_v7(
+/// Like [`to_hash_v6`], but appends the issuance bundle digest that vZSA transactions carry.
+#[cfg(zcash_unstable = "nuzsa")]
+pub(crate) fn to_hash_vzsa(
     consensus_branch_id: BranchId,
     header_digest: Blake2bHash,
     transparent_digest: Blake2bHash,
@@ -546,8 +546,8 @@ pub(crate) fn to_hash_v7(
     ironwood_digest: Option<Blake2bHash>,
     issue_digest: Option<Blake2bHash>,
 ) -> Blake2bHash {
-    let mut h = to_hash_v6_v7(
-        TxVersion::V7,
+    let mut h = to_hash_v6_vzsa(
+        TxVersion::VZsa,
         consensus_branch_id,
         header_digest,
         transparent_digest,
@@ -577,9 +577,9 @@ pub fn to_txid(
 ) -> TxId {
     let transparent_digest = hash_transparent_txid_data(digests.transparent_digests.as_ref());
 
-    #[cfg(zcash_unstable = "nu7")]
-    if txversion.has_orchard_zsa() {
-        let txid_digest = to_hash_v7(
+    #[cfg(zcash_unstable = "nuzsa")]
+    if txversion.supports_zsa() {
+        let txid_digest = to_hash_vzsa(
             consensus_branch_id,
             digests.header_digest,
             transparent_digest,
@@ -630,7 +630,7 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
     type OrchardDigest = Blake2bHash;
     type IronwoodDigest = Blake2bHash;
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     type IssueDigest = Blake2bHash;
 
     type Digest = Blake2bHash;
@@ -648,14 +648,14 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
 
     fn digest_transparent(
         &self,
-        #[cfg(zcash_unstable = "nu7")] version: TxVersion,
+        #[cfg(zcash_unstable = "nuzsa")] version: TxVersion,
         transparent_bundle: Option<&transparent::Bundle<transparent::Authorized>>,
     ) -> Blake2bHash {
         let mut h = hasher(ZCASH_TRANSPARENT_SCRIPTS_HASH_PERSONALIZATION);
         if let Some(bundle) = transparent_bundle {
             for txin in &bundle.vin {
-                #[cfg(zcash_unstable = "nu7")]
-                if version.has_orchard_zsa() {
+                #[cfg(zcash_unstable = "nuzsa")]
+                if version.supports_zsa() {
                     Vector::write(&mut h, &TRANSPARENT_SIGHASH_INFO_V0, |w, b| w.write_u8(*b))
                         .unwrap();
                 }
@@ -677,8 +677,8 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
             }
 
             for spend in bundle.shielded_spends() {
-                #[cfg(zcash_unstable = "nu7")]
-                if version.has_orchard_zsa() {
+                #[cfg(zcash_unstable = "nuzsa")]
+                if version.supports_zsa() {
                     Vector::write(&mut h, &SAPLING_SIGHASH_INFO_V0, |w, b| w.write_u8(*b)).unwrap();
                 }
                 h.write_all(&<[u8; 64]>::from(*spend.spend_auth_sig()))
@@ -689,8 +689,8 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
                 h.write_all(output.zkproof()).unwrap();
             }
 
-            #[cfg(zcash_unstable = "nu7")]
-            if version.has_orchard_zsa() {
+            #[cfg(zcash_unstable = "nuzsa")]
+            if version.supports_zsa() {
                 Vector::write(&mut h, &SAPLING_SIGHASH_INFO_V0, |w, b| w.write_u8(*b)).unwrap();
             }
             h.write_all(&<[u8; 64]>::from(bundle.authorization().binding_sig))
@@ -725,10 +725,10 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
 
     fn digest_ironwood(
         &self,
-        #[cfg(zcash_unstable = "nu7")] version: TxVersion,
+        #[cfg(zcash_unstable = "nuzsa")] version: TxVersion,
         ironwood_bundle: Option<&orchard::Bundle<orchard::Authorized, ZatBalance>>,
     ) -> Self::IronwoodDigest {
-        #[cfg(not(zcash_unstable = "nu7"))]
+        #[cfg(not(zcash_unstable = "nuzsa"))]
         let version = TxVersion::V6;
         let (value_pool, tx_version) = ironwood_domain(version);
         ironwood_bundle.map_or_else(
@@ -744,7 +744,7 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
         )
     }
 
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     fn digest_issue(&self, issue_bundle: Option<&IssueBundle<Signed>>) -> Self::IssueDigest {
         issue_bundle.map_or_else(orchard::commitments::hash_issue_bundle_auth_empty, |b| {
             b.authorizing_commitment(issue_sighash_kind_to_info).0
@@ -758,7 +758,7 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
         sapling_digest: Self::SaplingDigest,
         orchard_digest: Self::OrchardDigest,
         ironwood_digest: Self::IronwoodDigest,
-        #[cfg(zcash_unstable = "nu7")] issue_digest: Self::IssueDigest,
+        #[cfg(zcash_unstable = "nuzsa")] issue_digest: Self::IssueDigest,
     ) -> Self::Digest {
         let (_txversion, consensus_branch_id) = tx_context;
         let mut personal = [0; 16];
@@ -776,8 +776,8 @@ impl TransactionDigest<Authorized> for BlockTxCommitmentDigester {
             h.write_all(ironwood_digest.as_bytes()).unwrap();
         }
 
-        #[cfg(zcash_unstable = "nu7")]
-        if _txversion.has_orchard_zsa() {
+        #[cfg(zcash_unstable = "nuzsa")]
+        if _txversion.supports_zsa() {
             h.write_all(issue_digest.as_bytes()).unwrap();
         }
 

@@ -54,7 +54,7 @@ static ORCHARD_PROVING_KEY: OnceLock<orchard::circuit::ProvingKey> = OnceLock::n
 static POST_NU6_3_ORCHARD_PROVING_KEY: OnceLock<orchard::circuit::ProvingKey> = OnceLock::new();
 
 /// This is a helper function for testing that indicates no assets are newly created.
-#[cfg(all(test, zcash_unstable = "nu7"))]
+#[cfg(all(test, zcash_unstable = "nuzsa"))]
 fn no_new_assets(_: &AssetBase) -> bool {
     false
 }
@@ -194,7 +194,7 @@ fn transparent_to_orchard() {
         .build_for_pczt(
             rng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             no_new_assets,
         )
         .unwrap();
@@ -391,7 +391,7 @@ fn transparent_p2sh_multisig_to_orchard() {
         .build_for_pczt(
             rng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             no_new_assets,
         )
         .unwrap();
@@ -613,7 +613,7 @@ fn sapling_to_orchard() {
         .build_for_pczt(
             OsRng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             no_new_assets,
         )
         .unwrap();
@@ -789,7 +789,7 @@ fn orchard_to_orchard() {
         .build_for_pczt(
             OsRng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             no_new_assets,
         )
         .unwrap();
@@ -1016,7 +1016,7 @@ fn orchard_low_level_signer_uses_preverified_signing_parse() {
         .build_for_pczt(
             OsRng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             |_| false,
         )
         .unwrap();
@@ -1191,7 +1191,7 @@ fn pczt_with_anchor(pool: ShieldedPool) -> Pczt {
             Some(orchard_ovk),
             recipient,
             Zatoshis::const_from_u64(985_000),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             AssetBase::zatoshi(),
             MemoBytes::empty(),
         )
@@ -1201,7 +1201,7 @@ fn pczt_with_anchor(pool: ShieldedPool) -> Pczt {
         .build_for_pczt(
             OsRng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             |_| false,
         )
         .unwrap();
@@ -1349,7 +1349,7 @@ fn redacted_sapling_anchor_can_be_restored_after_signing() {
         .build_for_pczt(
             OsRng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             |_| false,
         )
         .unwrap();
@@ -1517,7 +1517,7 @@ fn wallet_can_set_sapling_witness_after_signing() {
         .build_for_pczt(
             OsRng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             |_| false,
         )
         .unwrap();
@@ -1606,6 +1606,8 @@ fn pre_nu6_3_test_network() -> zcash_protocol::local_consensus::LocalNetwork {
         nu6_3: None,
         #[cfg(zcash_unstable = "nu7")]
         nu7: None,
+        #[cfg(zcash_unstable = "nuzsa")]
+        nu_zsa: None,
     }
 }
 
@@ -1624,6 +1626,8 @@ fn nu6_3_test_network() -> zcash_protocol::local_consensus::LocalNetwork {
         nu6_3: Some(BlockHeight::from_u32(10)),
         #[cfg(zcash_unstable = "nu7")]
         nu7: None,
+        #[cfg(zcash_unstable = "nuzsa")]
+        nu_zsa: None,
     }
 }
 
@@ -1712,7 +1716,7 @@ fn redacted_orchard_anchor_can_be_restored_after_signing() {
             Some(orchard_ovk),
             recipient,
             Zatoshis::const_from_u64(980_000),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             AssetBase::zatoshi(),
             MemoBytes::empty(),
         )
@@ -1725,7 +1729,7 @@ fn redacted_orchard_anchor_can_be_restored_after_signing() {
         .build_for_pczt(
             OsRng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             |_| false,
         )
         .unwrap();
@@ -1888,7 +1892,7 @@ fn wallet_can_set_orchard_witness_after_signing() {
         .build_for_pczt(
             OsRng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             |_| false,
         )
         .unwrap();
@@ -2061,7 +2065,7 @@ fn wallet_can_set_ironwood_witness_after_signing() {
             Some(orchard_ovk),
             recipient,
             Zatoshis::const_from_u64(990_000),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             AssetBase::zatoshi(),
             MemoBytes::empty(),
         )
@@ -2074,7 +2078,7 @@ fn wallet_can_set_ironwood_witness_after_signing() {
         .build_for_pczt(
             OsRng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             |_| false,
         )
         .unwrap();
@@ -2248,7 +2252,7 @@ fn ironwood_low_level_signer_uses_preverified_signing_parse() {
             Some(orchard_ovk),
             recipient,
             Zatoshis::const_from_u64(990_000),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             AssetBase::zatoshi(),
             MemoBytes::empty(),
         )
@@ -2261,7 +2265,7 @@ fn ironwood_low_level_signer_uses_preverified_signing_parse() {
         .build_for_pczt(
             OsRng,
             &zip317::FeeRule::standard(),
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             |_| false,
         )
         .unwrap();

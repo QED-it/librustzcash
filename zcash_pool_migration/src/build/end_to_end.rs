@@ -115,9 +115,9 @@ fn migration_pipeline_end_to_end() {
             0,
             PREP_TX_ACTIONS,
             0,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             0,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             0,
         )
         .expect("the canonical preparation fee computes");
@@ -171,9 +171,9 @@ fn migration_pipeline_end_to_end() {
             0,
             CROSSING_SOURCE_ACTIONS,
             CROSSING_DESTINATION_ACTIONS,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             0,
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             0,
         )
         .expect("the canonical transfer fee computes");

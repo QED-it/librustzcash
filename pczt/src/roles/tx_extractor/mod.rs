@@ -121,7 +121,7 @@ impl<'a> TransactionExtractor<'a> {
                 })
                 .transpose()
             },
-            #[cfg(zcash_unstable = "nu7")]
+            #[cfg(zcash_unstable = "nuzsa")]
             |i| i,
         )?;
 
@@ -153,7 +153,7 @@ impl Authorization for Unbound {
     type TransparentAuth = ::transparent::pczt::Unbound;
     type SaplingAuth = ::sapling::pczt::Unbound;
     type OrchardAuth = ::orchard::pczt::Unbound;
-    #[cfg(zcash_unstable = "nu7")]
+    #[cfg(zcash_unstable = "nuzsa")]
     type IssueAuth = ::orchard::issuance::Signed;
 }
 
