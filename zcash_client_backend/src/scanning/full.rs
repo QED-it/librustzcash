@@ -35,6 +35,9 @@ use orchard::{
 #[cfg(feature = "orchard")]
 use super::IronwoodDomain;
 
+#[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
+use {incrementalmerkletree::Marking, orchard::note::ExtractedNoteCommitment};
+
 #[cfg(not(feature = "orchard"))]
 use std::marker::PhantomData;
 
@@ -632,13 +635,15 @@ where
         // The note commitments of a vZSA bundle belong to the Ironwood tree. Its notes are not
         // received, because it is left out of trial decryption above.
         #[cfg(feature = "orchard")]
+        let last_ironwood_in_block = pos_tracker.tx_contains_last_ironwood_actions_in_block(&tx);
+        #[cfg(feature = "orchard")]
         let (ironwood_outputs, mut ironwood_nc) = tx
             .ironwood_bundle()
             .or(tx.zsa_bundle())
             .map(|bundle| {
                 find_received(
                     height,
-                    pos_tracker.tx_contains_last_ironwood_actions_in_block(&tx),
+                    last_ironwood_in_block && issued_note_count(&tx) == 0,
                     txid,
                     |output_idx| pos_tracker.ironwood_note_position(output_idx),
                     &scanning_keys.ironwood,
@@ -657,6 +662,12 @@ where
             .unwrap_or_default();
         #[cfg(feature = "orchard")]
         ironwood_note_commitments.append(&mut ironwood_nc);
+        #[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
+        ironwood_note_commitments.extend(issued_note_commitments(
+            &tx,
+            height,
+            last_ironwood_in_block,
+        ));
 
         #[cfg(feature = "orchard")]
         let has_orchard = !(orchard_spends.is_empty() && orchard_outputs.is_empty());
@@ -788,15 +799,63 @@ fn orchard_action_count(tx: &Transaction) -> u32 {
     })
 }
 
-/// Returns the number of Ironwood actions in `tx`.
+/// Returns the number of Ironwood actions in `tx`, counting the notes that it issues, whose
+/// commitments follow its actions in the Ironwood tree.
 ///
 /// Note commitment tree sizes are `u32`-bounded by the protocol, so a valid transaction
 /// can never contain more than `u32::MAX` actions.
 #[cfg(feature = "orchard")]
 fn ironwood_action_count(tx: &Transaction) -> u32 {
-    tx.ironwood_bundle().or(tx.zsa_bundle()).map_or(0, |b| {
-        u32::try_from(b.actions().len()).expect("Ironwood action count cannot exceed a u32")
-    })
+    let actions = tx
+        .ironwood_bundle()
+        .or(tx.zsa_bundle())
+        .map_or(0, |b| b.actions().len());
+    u32::try_from(actions + issued_note_count(tx))
+        .expect("Ironwood action count cannot exceed a u32")
+}
+
+/// Returns the number of notes that `tx` issues ([ZIP 227]).
+///
+/// [ZIP 227]: https://zips.z.cash/zip-0227
+#[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
+fn issued_note_count(tx: &Transaction) -> usize {
+    tx.issue_bundle()
+        .map_or(0, |b| b.actions().iter().map(|a| a.notes().len()).sum())
+}
+
+#[cfg(all(feature = "orchard", not(zcash_unstable = "nuzsa")))]
+fn issued_note_count(_: &Transaction) -> usize {
+    0
+}
+
+/// Returns the commitments of the notes that `tx` issues, which [ZIP 227] appends to the
+/// Ironwood tree after its actions. The last one is a checkpoint if `tx` holds the last
+/// commitments in the block.
+///
+/// [ZIP 227]: https://zips.z.cash/zip-0227
+#[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
+fn issued_note_commitments(
+    tx: &Transaction,
+    height: BlockHeight,
+    last_in_block: bool,
+) -> Vec<(MerkleHashOrchard, Retention<BlockHeight>)> {
+    let notes = tx
+        .issue_bundle()
+        .into_iter()
+        .flat_map(|b| b.actions().iter().flat_map(|a| a.notes()));
+    let mut commitments: Vec<_> = notes
+        .map(|note| {
+            let cmx = ExtractedNoteCommitment::from(note.commitment());
+            (MerkleHashOrchard::from_cmx(&cmx), Retention::Ephemeral)
+        })
+        .collect();
+    if let Some((_, retention)) = commitments.last_mut().filter(|_| last_in_block) {
+        *retention = Retention::Checkpoint {
+            id: height,
+            marking: Marking::None,
+        };
+    }
+    commitments
 }
 
 impl PositionTracker {
@@ -839,6 +898,7 @@ impl PositionTracker {
                 b.tx.ironwood_bundle()
                     .or(b.tx.zsa_bundle())
                     .map_or(0, |bd| bd.actions().len())
+                    + issued_note_count(&b.tx)
             }),
             ShieldedPool::Ironwood,
         )?;
