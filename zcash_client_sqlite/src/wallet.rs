@@ -127,7 +127,7 @@ use zcash_keys::{
 use zcash_primitives::{
     block::BlockHash,
     merkle_tree::{HashSer, read_commitment_tree},
-    transaction::{Transaction, TransactionData, builder::DEFAULT_TX_EXPIRY_DELTA, fees::zip317},
+    transaction::{Transaction, builder::DEFAULT_TX_EXPIRY_DELTA, fees::zip317},
 };
 use zcash_protocol::{
     PoolType, ShieldedPool, TxId,
@@ -3127,29 +3127,15 @@ fn parse_tx<P: consensus::Parameters>(
             .map(|t| (height, t))
             .map_err(SqliteClientError::from)
     } else {
-        let tx_data = Transaction::read(tx_bytes, BranchId::Sprout)
+        let expiry_height = Transaction::read(tx_bytes, BranchId::Sprout)
             .map_err(SqliteClientError::from)?
-            .into_data();
-
-        let expiry_height = tx_data.expiry_height();
+            .expiry_height();
         if expiry_height > BlockHeight::from(0) {
-            // TODO: this drops the Ironwood slot, and with it a vZSA transaction's ZSA and
-            // issuance bundles. Take upstream's fix for zcash/librustzcash#2987 when it lands.
-            TransactionData::from_parts(
-                tx_data.version(),
-                BranchId::for_height(params, expiry_height),
-                tx_data.lock_time(),
-                expiry_height,
-                #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
-                tx_data.zip233_amount(),
-                tx_data.transparent_bundle().cloned(),
-                tx_data.sprout_bundle().cloned(),
-                tx_data.sapling_bundle().cloned(),
-                tx_data.orchard_bundle().cloned(),
-            )
-            .freeze()
-            .map(|t| (expiry_height, t))
-            .map_err(SqliteClientError::from)
+            // Read from the bytes rather than rebuilt from the parts, which would drop the
+            // Ironwood, ZSA and issuance bundles.
+            Transaction::read(tx_bytes, BranchId::for_height(params, expiry_height))
+                .map(|t| (expiry_height, t))
+                .map_err(SqliteClientError::from)
         } else {
             Err(SqliteClientError::CorruptedData(
                 "Consensus branch ID not known, cannot parse this transaction until it is mined"
@@ -7751,5 +7737,24 @@ mod tests {
             put_zip318_classification(conn, TxRef(ABSENT), classification),
             Err(SqliteClientError::CorruptedData(_))
         );
+    }
+
+    #[cfg(zcash_unstable = "nuzsa")]
+    proptest::proptest! {
+        /// An unmined transaction with no cached height is read back from its bytes as it was
+        /// stored, so a vZSA transaction keeps its ZSA and issuance bundles.
+        #[test]
+        fn parse_tx_reads_an_unmined_vzsa_transaction_as_stored(
+            tx in zcash_primitives::transaction::testing::arb_tx(super::BranchId::NuZsa)
+        ) {
+            proptest::prop_assume!(tx.expiry_height() > super::BlockHeight::from(0));
+            let mut tx_bytes = vec![];
+            tx.write(&mut tx_bytes).unwrap();
+
+            let (_, parsed) =
+                super::parse_tx(&zcash_protocol::consensus::MAIN_NETWORK, &tx_bytes, None, None)
+                    .unwrap();
+            proptest::prop_assert_eq!(parsed.txid(), tx.txid());
+        }
     }
 }
