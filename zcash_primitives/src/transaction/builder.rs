@@ -136,6 +136,9 @@ pub enum Error<FE> {
     /// Issuance bundle already initialized.
     #[cfg(zcash_unstable = "nuzsa")]
     IssuanceBundleAlreadyInitialized,
+    /// A vZSA transaction cannot be built as a PCZT, because PCZT does not support ZSA.
+    #[cfg(zcash_unstable = "nuzsa")]
+    ZsaUnsupportedByPczt,
     /// Anchors can be deferred to proving time only under a transaction version whose
     /// txid and sighash exclude shielded anchors (V6, NU6.3 onward); this version commits
     /// its signatures to the anchors, so they must be supplied at build time (use
@@ -203,6 +206,10 @@ impl<FE: fmt::Display> fmt::Display for Error<FE> {
             #[cfg(zcash_unstable = "nuzsa")]
             Error::IssuanceBundleAlreadyInitialized => {
                 write!(f, "Issuance bundle already initialized")
+            }
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::ZsaUnsupportedByPczt => {
+                write!(f, "A vZSA transaction cannot be built as a PCZT")
             }
             Error::AnchorDeferralUnsupported(version) => write!(
                 f,
@@ -2107,12 +2114,20 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     /// Upon success, returns a struct containing the PCZT components, and the
     /// [`SaplingMetadata`] and [`orchard::builder::BundleMetadata`] generated during the
     /// build process.
+    ///
+    /// A vZSA transaction is refused, because PCZT does not support ZSA.
     pub fn build_for_pczt<R: RngCore + CryptoRng, FR: FeeRule>(
         self,
         mut rng: R,
         fee_rule: &FR,
         #[cfg(zcash_unstable = "nuzsa")] is_new_asset: impl Fn(&AssetBase) -> bool,
     ) -> Result<PcztResult<P>, Error<FR::Error>> {
+        // PCZT has no slot for the issuance bundle and cannot build the ZSA bundle.
+        #[cfg(zcash_unstable = "nuzsa")]
+        if self.tx_version.supports_zsa() {
+            return Err(Error::ZsaUnsupportedByPczt);
+        }
+
         let fee = self
             .get_fee(
                 fee_rule,
@@ -2841,6 +2856,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(deferred.tx_version, TxVersion::V6);
+    }
+
+    /// PCZT does not support ZSA, so a vZSA transaction is refused instead of losing its bundles.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn build_for_pczt_refuses_vzsa() {
+        let mut builder = Builder::new(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: None,
+                ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
+
+        assert_matches!(
+            builder.build_for_pczt(OsRng, &zip317::FeeRule::standard(), no_new_assets),
+            Err(Error::ZsaUnsupportedByPczt)
+        );
     }
 
     /// The vZSA Ironwood slot carries the ZSA bundle, so a lower version proposed after an
