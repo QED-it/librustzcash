@@ -709,6 +709,16 @@ impl NetworkUpgrade {
             NetworkUpgrade::NuZsa => BranchId::NuZsa,
         }
     }
+
+    /// Returns the network upgrade activated just before this one, or `None` for
+    /// [`NetworkUpgrade::Overwinter`].
+    // TODO: Only the default transaction version at NuZsa needs this, while the wallet and PCZT
+    // do not support vZSA. Remove it once they do.
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn preceding(self) -> Option<NetworkUpgrade> {
+        let index = UPGRADES_IN_ORDER.iter().position(|nu| *nu == self)?;
+        index.checked_sub(1).map(|i| UPGRADES_IN_ORDER[i])
+    }
 }
 
 /// The network upgrades on the Zcash chain in order of activation.
@@ -1142,6 +1152,16 @@ mod tests {
                     nu_a, nu_b
                 ),
             }
+        }
+    }
+
+    // TODO: Remove together with `NetworkUpgrade::preceding`.
+    #[cfg(zcash_unstable = "nuzsa")]
+    #[test]
+    fn nu_preceding() {
+        assert_eq!(UPGRADES_IN_ORDER[0].preceding(), None);
+        for pair in UPGRADES_IN_ORDER.windows(2) {
+            assert_eq!(pair[1].preceding(), Some(pair[0]));
         }
     }
 
