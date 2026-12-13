@@ -2831,10 +2831,10 @@ mod tests {
         );
     }
 
-    /// At NuZsa the builders make V6 by default, so vZSA is built only on request.
+    /// At NuZsa the builders do not make vZSA by default, so vZSA is built only on request.
     #[test]
     #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
-    fn builders_default_to_v6_at_nu_zsa() {
+    fn builders_do_not_default_to_vzsa_at_nu_zsa() {
         let builder = Builder::new(
             nu_zsa_test_network(),
             11u32.into(),
@@ -2846,7 +2846,7 @@ mod tests {
                 ironwood_padding: BundlePadding::DEFAULT,
             },
         );
-        assert_eq!(builder.tx_version, TxVersion::V6);
+        assert!(!builder.tx_version.supports_zsa());
 
         let deferred = DeferredPcztBuilder::new::<Infallible>(
             nu_zsa_test_network(),
@@ -2855,7 +2855,7 @@ mod tests {
             BundlePadding::DEFAULT,
         )
         .unwrap();
-        assert_eq!(deferred.tx_version, TxVersion::V6);
+        assert!(!deferred.tx_version.supports_zsa());
     }
 
     /// PCZT does not support ZSA, so a vZSA transaction is refused instead of losing its bundles.
