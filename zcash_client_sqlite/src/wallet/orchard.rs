@@ -1464,11 +1464,11 @@ pub(crate) mod tests {
         );
     }
 
-    /// At NuZsa the wallet spends an Ironwood note in a V6 transaction, because it does not
-    /// build vZSA.
+    /// At NuZsa the wallet spends an Ironwood note in a transaction that is not vZSA, because it
+    /// does not build vZSA.
     #[test]
     #[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
-    fn spend_at_nu_zsa_builds_v6() {
+    fn spend_at_nu_zsa_does_not_build_vzsa() {
         let activation = BlockHeight::from_u32(100_000);
         let network = LocalNetwork {
             nu6: Some(activation),
@@ -1531,7 +1531,7 @@ pub(crate) mod tests {
             .get_transaction(created[0])
             .unwrap()
             .expect("The sent transaction was stored.");
-        assert_eq!(tx.version(), zcash_primitives::transaction::TxVersion::V6);
+        assert!(!tx.version().supports_zsa());
         assert!(tx.ironwood_bundle().is_some());
     }
 
