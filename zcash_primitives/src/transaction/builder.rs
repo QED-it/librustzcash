@@ -1397,8 +1397,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     /// Adds an Ironwood note to be spent in this bundle.
     ///
     /// The note must use [`orchard::note::NoteVersion::V3`], the Ironwood
-    /// note plaintext format. A vZSA transaction also accepts
-    /// [`orchard::note::NoteVersion::ZSA`].
+    /// note plaintext format.
     ///
     /// Returns an error if the given note has an unsupported version, or if
     /// the given Merkle path does not have the required Ironwood anchor for the
@@ -1414,14 +1413,6 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
             .as_mut()
             .ok_or(Error::IronwoodBuilderNotAvailable)?;
 
-        // A vZSA transaction spends ZSA notes as well as Ironwood ones.
-        #[cfg(zcash_unstable = "nuzsa")]
-        if self.tx_version.supports_zsa() && note.version() == orchard::note::NoteVersion::ZSA {
-            return builder
-                .add_spend(fvk, note, merkle_path)
-                .map_err(Error::IronwoodSpend);
-        }
-
         if note.version() != orchard::note::NoteVersion::V3 {
             return Err(Error::IronwoodSpendUnsupportedNoteVersion(note.version()));
         }
@@ -1430,6 +1421,38 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
             .add_spend(fvk, note, merkle_path)
             .map_err(Error::IronwoodSpend)?;
         Ok(())
+    }
+
+    /// Adds a ZSA note to be spent in the ZSA bundle of a vZSA transaction.
+    ///
+    /// The note must use [`orchard::note::NoteVersion::ZSA`]. An Ironwood note is spent with
+    /// [`Self::add_ironwood_spend`], in a vZSA transaction as well.
+    ///
+    /// Returns an error if the transaction is not vZSA, if the given note has another version, or
+    /// if the given Merkle path does not have the required Ironwood anchor for the note.
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn add_ironwood_spend_zsa<FE>(
+        &mut self,
+        fvk: orchard::keys::FullViewingKey,
+        note: orchard::Note,
+        merkle_path: orchard::tree::MerklePath,
+    ) -> Result<(), Error<FE>> {
+        if !self.tx_version.supports_zsa() {
+            return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
+        }
+
+        let builder = self
+            .ironwood_builder
+            .as_mut()
+            .ok_or(Error::IronwoodBuilderNotAvailable)?;
+
+        if note.version() != orchard::note::NoteVersion::ZSA {
+            return Err(Error::IronwoodSpendUnsupportedNoteVersion(note.version()));
+        }
+
+        builder
+            .add_spend(fvk, note, merkle_path)
+            .map_err(Error::IronwoodSpend)
     }
 
     /// Adds an Ironwood recipient to the transaction.
@@ -4086,7 +4109,7 @@ mod tests {
 
         // Add spend and output for fees
         builder
-            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), note, merkle_path)
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), note, merkle_path)
             .unwrap();
         builder
             .add_ironwood_output::<zip317::FeeRule>(
@@ -4240,10 +4263,10 @@ mod tests {
             .unwrap();
 
         builder
-            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
             .unwrap();
         builder
-            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), asset_note, asset_path)
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), asset_note, asset_path)
             .unwrap();
         // The custom asset moves in full; the ZEC note pays for itself minus the fee.
         builder
@@ -4300,6 +4323,54 @@ mod tests {
                 note.asset() == asset && note.value().inner() == ASSET_VALUE
             });
         assert!(carries_asset, "no Ironwood output carries the custom asset");
+    }
+
+    /// `add_ironwood_spend` takes Ironwood (V3) notes and `add_ironwood_spend_zsa` takes ZSA notes,
+    /// and only in a vZSA transaction.
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    #[test]
+    fn ironwood_and_zsa_spends_take_their_own_note_versions() {
+        let new_builder = |tx_version| {
+            let mut builder = Builder::new(
+                nu_zsa_test_network(),
+                11u32.into(),
+                BuildConfig::Standard {
+                    sapling_anchor: None,
+                    orchard_anchor: None,
+                    ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                    orchard_padding: BundlePadding::DEFAULT,
+                    ironwood_padding: BundlePadding::DEFAULT,
+                },
+            );
+            builder.propose_version::<Infallible>(tx_version).unwrap();
+            builder
+        };
+        let (fvk, v3_note, v3_path) = ironwood_note_with_version(NoteVersion::V3);
+        let (_, zsa_note, zsa_path) = ironwood_note_with_version(NoteVersion::ZSA);
+
+        assert_matches!(
+            new_builder(TxVersion::VZsa).add_ironwood_spend::<Infallible>(
+                fvk.clone(),
+                zsa_note,
+                zsa_path.clone()
+            ),
+            Err(Error::IronwoodSpendUnsupportedNoteVersion(NoteVersion::ZSA))
+        );
+        assert_matches!(
+            new_builder(TxVersion::VZsa).add_ironwood_spend_zsa::<Infallible>(
+                fvk.clone(),
+                v3_note,
+                v3_path
+            ),
+            Err(Error::IronwoodSpendUnsupportedNoteVersion(NoteVersion::V3))
+        );
+        assert_matches!(
+            new_builder(TxVersion::V6)
+                .add_ironwood_spend_zsa::<Infallible>(fvk, zsa_note, zsa_path),
+            Err(Error::IronwoodBuild(
+                orchard::builder::BuildError::BundleTypeNotSatisfiable
+            ))
+        );
     }
 
     /// A vZSA transaction can spend an Ironwood (V3) ZEC note, which is how ZEC reaches vZSA from a
@@ -4507,10 +4578,10 @@ mod tests {
             .unwrap();
 
         builder
-            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
             .unwrap();
         builder
-            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), asset_note, asset_path)
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), asset_note, asset_path)
             .unwrap();
         builder
             .add_ironwood_output::<zip317::FeeRule>(
