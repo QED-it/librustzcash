@@ -1856,6 +1856,9 @@ pub(crate) mod tests {
         use rand_core::OsRng;
         use transparent::builder::TransparentSigningSet;
 
+        #[cfg(zcash_unstable = "nuzsa")]
+        use zcash_primitives::transaction::TxVersion;
+
         // A network on which Ironwood (NU6.3) is active from the Sapling activation height, so
         // received Ironwood notes are offered by input selection (which gates on NU6.3 activation).
         fn ironwood_active_network() -> LocalNetwork {
@@ -2435,6 +2438,137 @@ pub(crate) mod tests {
                 "storing a transaction that spends an Ironwood note must record the note as \
                  spent, which requires get_funding_accounts to detect the Ironwood spend",
             );
+        }
+
+        /// A vZSA transaction can spend a wallet's Ironwood note from its ZSA bundle. The wallet
+        /// does not build vZSA, but it must still record the note as spent when it stores one.
+        #[cfg(zcash_unstable = "nuzsa")]
+        #[test]
+        fn wallet_records_its_ironwood_note_spent_by_vzsa() {
+            let activation = BlockHeight::from_u32(100_000);
+            let network = LocalNetwork {
+                nu6: Some(activation),
+                nu6_1: Some(activation),
+                nu6_2: Some(activation),
+                nu6_3: Some(activation),
+                nu_zsa: Some(activation),
+                ..TestBuilder::<(), ()>::DEFAULT_NETWORK
+            };
+            let mut st = TestBuilder::new()
+                .with_network(network)
+                .with_data_store_factory(TestDbFactory::default())
+                .with_block_cache(BlockCache::new())
+                .with_account_from_sapling_activation(BlockHash([0; 32]))
+                .build();
+
+            let account = st.test_account().cloned().unwrap();
+            let fvk = IronwoodFvk(OrchardPoolTester::test_account_fvk(&st));
+            let (received_height, _, _) = st.generate_next_block(
+                &fvk,
+                AddressType::DefaultExternal,
+                Zatoshis::const_from_u64(100_000),
+            );
+            st.scan_cached_blocks(received_height, 1);
+            for _ in 0..5 {
+                let (h, _) = st.generate_empty_block();
+                st.scan_cached_blocks(h, 1);
+            }
+
+            let target_height = TargetHeight::from(received_height + 1);
+            let received = select_spendable_ironwood_notes(
+                st.wallet().conn(),
+                &network,
+                account.id(),
+                TargetValue::AtLeast(Zatoshis::const_from_u64(1)),
+                target_height,
+                ConfirmationsPolicy::MIN,
+                &[],
+                LockFilter::Policy(&LockedInputPolicy::Exclude),
+            )
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("the received Ironwood note is spendable");
+            let note = *received.note();
+            assert_eq!(note.version(), orchard::note::NoteVersion::V3);
+            let position = received.note_commitment_tree_position();
+
+            let (anchor, merkle_path) = st
+                .wallet_mut()
+                .with_ironwood_tree_mut::<_, _, SqliteClientError>(|tree| {
+                    let anchor: orchard::Anchor = tree
+                        .root_at_checkpoint_id(&received_height)?
+                        .expect("a checkpoint exists at the note's receipt height")
+                        .into();
+                    let merkle_path: orchard::tree::MerklePath = tree
+                        .witness_at_checkpoint_id_caching(position, &received_height)?
+                        .expect("the received note can be witnessed at its receipt height")
+                        .into();
+                    Ok((anchor, merkle_path))
+                })
+                .unwrap()
+                .expect("the wallet tracks an Ironwood tree");
+
+            // Send the whole note less the fee to an external recipient, so the spend is the
+            // transaction's only connection to the wallet.
+            let usk = account.usk();
+            let external_recipient = FullViewingKey::from(&OrchardPoolTester::sk(&[0xf5; 32]))
+                .address_at(0u32, Scope::External);
+            let mut builder = Builder::new(
+                network,
+                BlockHeight::from(target_height),
+                BuildConfig::Standard {
+                    sapling_anchor: None,
+                    orchard_anchor: None,
+                    ironwood_anchor: Some(anchor),
+                    orchard_padding: BundlePadding::DEFAULT,
+                    ironwood_padding: BundlePadding::DEFAULT,
+                },
+            );
+            builder
+                .propose_version::<Infallible>(TxVersion::VZsa)
+                .unwrap();
+            builder
+                .add_ironwood_spend::<zip317::FeeRule>(
+                    FullViewingKey::from(usk.orchard()),
+                    note,
+                    merkle_path,
+                )
+                .unwrap();
+            builder
+                .add_ironwood_output::<zip317::FeeRule>(
+                    None,
+                    external_recipient,
+                    Zatoshis::const_from_u64(90_000),
+                    ::orchard::note::AssetBase::zatoshi(),
+                    MemoBytes::empty(),
+                )
+                .unwrap();
+            let tx = builder
+                .mock_build(
+                    &TransparentSigningSet::new(),
+                    &[],
+                    &[SpendAuthorizingKey::from(usk.orchard())],
+                    |_| false,
+                    OsRng,
+                )
+                .unwrap()
+                .transaction()
+                .clone();
+            assert!(tx.version().supports_zsa());
+
+            decrypt_and_store_transaction(&network, st.wallet_mut(), &tx, None).unwrap();
+
+            let spends: i64 = st
+                .wallet()
+                .conn()
+                .query_row(
+                    "SELECT COUNT(*) FROM ironwood_received_note_spends",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(spends, 1, "the wallet must record its note as spent");
         }
 
         prop_compose! {
