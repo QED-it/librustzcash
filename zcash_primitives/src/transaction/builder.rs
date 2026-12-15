@@ -11,8 +11,6 @@ use ::sapling::{Note, PaymentAddress, builder::SaplingMetadata};
 use ::transparent::{
     address::TransparentAddress, builder::TransparentBuilder, bundle::TxOut, coinbase,
 };
-#[cfg(zcash_unstable = "nuzsa")]
-use orchard::builder::BuildError::BundleTypeNotSatisfiable;
 use orchard::note::AssetBase;
 use zcash_protocol::{
     PoolType,
@@ -139,6 +137,9 @@ pub enum Error<FE> {
     /// A vZSA transaction cannot be built as a PCZT, because PCZT does not support ZSA.
     #[cfg(zcash_unstable = "nuzsa")]
     ZsaUnsupportedByPczt,
+    /// A ZSA operation was requested in a transaction that is not vZSA.
+    #[cfg(zcash_unstable = "nuzsa")]
+    ZsaRequiresVZsa,
     /// Anchors can be deferred to proving time only under a transaction version whose
     /// txid and sighash exclude shielded anchors (V6, NU6.3 onward); this version commits
     /// its signatures to the anchors, so they must be supplied at build time (use
@@ -211,6 +212,11 @@ impl<FE: fmt::Display> fmt::Display for Error<FE> {
             Error::ZsaUnsupportedByPczt => {
                 write!(f, "A vZSA transaction cannot be built as a PCZT")
             }
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::ZsaRequiresVZsa => write!(
+                f,
+                "A ZSA operation requires a vZSA transaction, see `Builder::propose_version`"
+            ),
             Error::AnchorDeferralUnsupported(version) => write!(
                 f,
                 "Transaction version {version:?} commits its signatures to shielded anchors, so anchors cannot be deferred to proving time"
@@ -1214,7 +1220,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
         rng: impl RngCore + CryptoRng,
     ) -> Result<(), Error<FE>> {
         if !self.tx_version.supports_zsa() {
-            return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
+            return Err(Error::ZsaRequiresVZsa);
         }
 
         if self.issuance_builder.is_some() {
@@ -1247,7 +1253,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
         rng: impl RngCore + CryptoRng,
     ) -> Result<(), Error<FE>> {
         if !self.tx_version.supports_zsa() {
-            return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
+            return Err(Error::ZsaRequiresVZsa);
         }
 
         self.issuance_builder
@@ -1263,7 +1269,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     #[cfg(zcash_unstable = "nuzsa")]
     pub fn finalize_asset<FE>(&mut self, asset_desc_hash: &[u8; 32]) -> Result<(), Error<FE>> {
         if !self.tx_version.supports_zsa() {
-            return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
+            return Err(Error::ZsaRequiresVZsa);
         }
 
         self.issuance_builder
@@ -1281,7 +1287,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     #[cfg(zcash_unstable = "nuzsa")]
     pub fn add_burn<FE>(&mut self, value: u64, asset: AssetBase) -> Result<(), Error<FE>> {
         if !self.tx_version.supports_zsa() {
-            return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
+            return Err(Error::ZsaRequiresVZsa);
         }
 
         self.ironwood_builder
@@ -1450,7 +1456,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     ) -> Result<(), Error<FE>> {
         #[cfg(zcash_unstable = "nuzsa")]
         if !bool::from(asset.is_zatoshi()) && !self.tx_version.supports_zsa() {
-            return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
+            return Err(Error::ZsaRequiresVZsa);
         }
         // Without the ZSA gate the Ironwood slot carries ZEC only.
         #[cfg(not(zcash_unstable = "nuzsa"))]
@@ -2835,7 +2841,7 @@ mod tests {
     #[test]
     #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     fn builders_do_not_default_to_vzsa_at_nu_zsa() {
-        let builder = Builder::new(
+        let mut builder = Builder::new(
             nu_zsa_test_network(),
             11u32.into(),
             BuildConfig::Standard {
@@ -2847,6 +2853,11 @@ mod tests {
             },
         );
         assert!(!builder.tx_version.supports_zsa());
+        // A ZSA operation then gets an error that names the cause.
+        assert_matches!(
+            builder.add_burn::<Infallible>(1, AssetBase::zatoshi()),
+            Err(Error::ZsaRequiresVZsa)
+        );
 
         let deferred = DeferredPcztBuilder::new::<Infallible>(
             nu_zsa_test_network(),
