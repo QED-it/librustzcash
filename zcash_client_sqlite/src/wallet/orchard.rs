@@ -763,6 +763,13 @@ pub(crate) mod tests {
         zip321::{Payment, TransactionRequest},
     };
 
+    #[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
+    use {
+        assert_matches::assert_matches,
+        zcash_client_backend::{data_api::error::Error, proposal::ProposalError},
+        zcash_primitives::transaction::TxVersion,
+    };
+
     #[test]
     fn send_single_step_proposed_transfer() {
         testing::pool::send_single_step_proposed_transfer::<OrchardPoolTester>()
@@ -1518,6 +1525,22 @@ pub(crate) mod tests {
                 ConfirmationsPolicy::MIN,
             )
             .unwrap();
+
+        // A proposal given vZSA directly is refused when building, instead of being built.
+        let vzsa_proposal = proposal
+            .clone()
+            .with_proposed_version(Some(TxVersion::VZsa));
+        assert_matches!(
+            st.create_proposed_transactions::<Infallible, _, Infallible, _>(
+                account.usk(),
+                OvkPolicy::Sender,
+                &vzsa_proposal,
+            ),
+            Err(Error::Proposal(ProposalError::UnsupportedTxVersion(
+                TxVersion::VZsa
+            )))
+        );
+
         let created = st
             .create_proposed_transactions::<Infallible, _, Infallible, _>(
                 account.usk(),

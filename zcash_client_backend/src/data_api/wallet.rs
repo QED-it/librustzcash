@@ -1958,6 +1958,14 @@ where
     }
 
     if let Some(version) = proposed_version {
+        // The proposal may carry vZSA from `Proposal::with_proposed_version` or a custom input
+        // selector, so the wallet refuses it here as well as when it proposes.
+        #[cfg(zcash_unstable = "nuzsa")]
+        if version.supports_zsa() {
+            return Err(Error::Proposal(ProposalError::UnsupportedTxVersion(
+                version,
+            )));
+        }
         builder.propose_version(version)?;
     }
 
