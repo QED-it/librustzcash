@@ -894,12 +894,7 @@ impl PositionTracker {
             at_height,
             params.activation_height(NetworkUpgrade::Nu6_3),
             prior_block_metadata.and_then(|m| m.ironwood_tree_size()),
-            vtx.iter().map(|b| {
-                b.tx.ironwood_bundle()
-                    .or(b.tx.zsa_bundle())
-                    .map_or(0, |bd| bd.actions().len())
-                    + issued_note_count(&b.tx)
-            }),
+            vtx.iter().map(|b| ironwood_action_count(&b.tx) as usize),
             ShieldedPool::Ironwood,
         )?;
 
