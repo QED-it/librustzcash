@@ -799,19 +799,19 @@ fn orchard_action_count(tx: &Transaction) -> u32 {
     })
 }
 
-/// Returns the number of Ironwood actions in `tx`, counting the notes that it issues, whose
-/// commitments follow its actions in the Ironwood tree.
+/// Returns the number of commitments that `tx` adds to the Ironwood tree: its Ironwood actions,
+/// followed by the notes that it issues.
 ///
 /// Note commitment tree sizes are `u32`-bounded by the protocol, so a valid transaction
-/// can never contain more than `u32::MAX` actions.
+/// can never add more than `u32::MAX` commitments.
 #[cfg(feature = "orchard")]
-fn ironwood_action_count(tx: &Transaction) -> u32 {
+fn ironwood_commitment_count(tx: &Transaction) -> u32 {
     let actions = tx
         .ironwood_bundle()
         .or(tx.zsa_bundle())
         .map_or(0, |b| b.actions().len());
     u32::try_from(actions + issued_note_count(tx))
-        .expect("Ironwood action count cannot exceed a u32")
+        .expect("Ironwood commitment count cannot exceed a u32")
 }
 
 /// Returns the number of notes that `tx` issues ([ZIP 227]).
@@ -894,12 +894,8 @@ impl PositionTracker {
             at_height,
             params.activation_height(NetworkUpgrade::Nu6_3),
             prior_block_metadata.and_then(|m| m.ironwood_tree_size()),
-            vtx.iter().map(|b| {
-                b.tx.ironwood_bundle()
-                    .or(b.tx.zsa_bundle())
-                    .map_or(0, |bd| bd.actions().len())
-                    + issued_note_count(&b.tx)
-            }),
+            vtx.iter()
+                .map(|b| ironwood_commitment_count(&b.tx) as usize),
             ShieldedPool::Ironwood,
         )?;
 
@@ -951,7 +947,7 @@ impl PositionTracker {
 
     #[cfg(feature = "orchard")]
     fn tx_contains_last_ironwood_actions_in_block(&self, tx: &Transaction) -> bool {
-        self.contains_last_ironwood_actions(ironwood_action_count(tx))
+        self.contains_last_ironwood_actions(ironwood_commitment_count(tx))
     }
 
     /// Advances the tracked tree positions past a transaction with the given output
@@ -976,7 +972,7 @@ impl PositionTracker {
             #[cfg(feature = "orchard")]
             orchard_action_count(tx),
             #[cfg(feature = "orchard")]
-            ironwood_action_count(tx),
+            ironwood_commitment_count(tx),
         );
     }
 

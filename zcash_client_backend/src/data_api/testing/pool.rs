@@ -749,6 +749,9 @@ where
         scanned.ironwood().final_tree_size(),
         u32::try_from(ironwood_action_count).unwrap()
     );
+    // The V6 transaction ends the block, so the checkpoint is its last commitment, and no vZSA
+    // commitment is one.
+    assert_only_last_is_checkpoint(scanned.ironwood().commitments(), height);
 
     // Only the V6 note is received, and its position comes after the vZSA commitments.
     let received: Vec<_> = scanned
@@ -779,15 +782,16 @@ where
         &scanning_keys,
         &Nullifiers::empty(),
     );
-    let retentions: Vec<_> = scanned
-        .ironwood()
-        .commitments()
-        .iter()
-        .map(|(_, r)| *r)
-        .collect();
-    let (last, others) = retentions.split_last().unwrap();
-    assert!(matches!(last, Retention::Checkpoint { id, .. } if *id == height));
-    assert!(others.iter().all(|r| !r.is_checkpoint()));
+    assert_only_last_is_checkpoint(scanned.ironwood().commitments(), height);
+
+    fn assert_only_last_is_checkpoint<N>(
+        commitments: &[(N, Retention<BlockHeight>)],
+        height: BlockHeight,
+    ) {
+        let (last, others) = commitments.split_last().unwrap();
+        assert!(matches!(last.1, Retention::Checkpoint { id, .. } if id == height));
+        assert!(others.iter().all(|(_, r)| !r.is_checkpoint()));
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
