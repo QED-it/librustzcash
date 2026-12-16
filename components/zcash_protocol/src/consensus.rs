@@ -710,7 +710,7 @@ impl NetworkUpgrade {
         }
     }
 
-    /// Returns the network upgrade activated just before this one, or `None` for
+    /// Returns the network upgrade before this one in activation order, or `None` for
     /// [`NetworkUpgrade::Overwinter`].
     // TODO: Only the default transaction version at NuZsa needs this, while the wallet and PCZT
     // do not support vZSA. Remove it once they do.
