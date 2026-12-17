@@ -708,6 +708,9 @@ where
         .orchard()
         .unwrap()
         .address_at(0u32, ::orchard::keys::Scope::External);
+    let ufvks = [(zip32::AccountId::ZERO, ufvk.clone())]
+        .into_iter()
+        .collect();
     let scanning_keys = ScanningKeys::from_account_ufvks([(zip32::AccountId::ZERO, ufvk)]);
 
     // Both transactions pay the wallet, the vZSA one first.
@@ -717,6 +720,10 @@ where
         build_ironwood_coinbase_tx(&network, height, TxVersion::VZsa, value, recipient, true);
     let (v6_tx, v6_output_index) =
         build_ironwood_coinbase_tx(&network, height, TxVersion::V6, value, recipient, false);
+    // `decrypt_transaction`, which also feeds `decrypt_and_store_transaction`, gives the wallet
+    // no note of the ZSA bundle, although the bundle pays the wallet's address.
+    let d_tx = decrypt_transaction(&network, Some(height), None, &vzsa_tx, &ufvks);
+    assert!(d_tx.ironwood_outputs().is_empty());
     let vzsa_txid = vzsa_tx.txid();
     let zsa_actions = vzsa_tx.zsa_bundle().unwrap().actions();
     let issue_actions = vzsa_tx.issue_bundle().unwrap().actions();
