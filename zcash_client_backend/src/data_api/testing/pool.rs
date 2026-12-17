@@ -725,7 +725,7 @@ where
     let d_tx = decrypt_transaction(&network, Some(height), None, &vzsa_tx, &ufvks);
     assert!(d_tx.ironwood_outputs().is_empty());
     let vzsa_txid = vzsa_tx.txid();
-    let zsa_actions = vzsa_tx.zsa_bundle().unwrap().actions();
+    let zsa_actions = vzsa_tx.ironwood_bundle().unwrap().actions();
     let issue_actions = vzsa_tx.issue_bundle().unwrap().actions();
     // The ZSA actions, then the issued notes, which include a reference note.
     let vzsa_commitment_count =

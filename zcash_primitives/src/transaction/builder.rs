@@ -4146,7 +4146,7 @@ mod tests {
 
         // Verify: 2 Ironwood actions, 3 issued notes,
         // fee = 5000 * (2 + 3 + 100) = 525_000 (as in the EXPECTED_FEE calculation above).
-        assert_eq!(tx.zsa_bundle().unwrap().actions().len(), 2);
+        assert_eq!(tx.ironwood_bundle().unwrap().actions().len(), 2);
         assert_eq!(tx.issue_bundle().unwrap().get_all_notes().len(), 3);
         assert_eq!(
             tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
@@ -4295,7 +4295,7 @@ mod tests {
         // The custom asset must survive into a decryptable output of the Ironwood slot.
         let ivk = fvk.to_ivk(Scope::External).prepare();
         let carries_asset = tx
-            .zsa_bundle()
+            .ironwood_bundle()
             .unwrap()
             .actions()
             .iter()
@@ -4437,7 +4437,7 @@ mod tests {
             Some(Zatoshis::const_from_u64(EXPECTED_FEE))
         );
         assert!(
-            tx.zsa_bundle()
+            tx.ironwood_bundle()
                 .unwrap()
                 .burn()
                 .contains(&(asset, NoteValue::from_raw(BURN_VALUE))),
