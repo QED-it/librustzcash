@@ -111,7 +111,6 @@ impl TxMeta for Transaction {
     #[cfg(feature = "orchard")]
     fn ironwood_spent_note_nullifiers(&self) -> impl Iterator<Item = &::orchard::note::Nullifier> {
         self.ironwood_bundle()
-            .or(self.zsa_bundle())
             .into_iter()
             .flat_map(|bundle| bundle.actions().iter().map(|action| action.nullifier()))
     }

@@ -1211,7 +1211,7 @@ fn zsa_tx_format_and_digests() {
             txdata.lock_time(),
             txdata.expiry_height(),
             test_bundle,
-            txdata.zsa_bundle().cloned(),
+            txdata.ironwood_bundle().cloned(),
             txdata.issue_bundle().cloned(),
         );
         (tdata, txdata.digest(TxIdDigester))
@@ -1313,7 +1313,7 @@ fn zsa_tx_format_and_digests() {
                 .map(|a| AssetBase::custom(&AssetId::new_v0(bundle.ik(), a.asset_desc_hash())))
                 .collect();
             let earlier = |a: &AssetBase| noteless.contains(a).then(|| issued_earlier(*a));
-            let first = txdata.zsa_bundle().unwrap().actions().first();
+            let first = txdata.ironwood_bundle().unwrap().actions().first();
             verify_issue_bundle(bundle, tv.sighash_shielded, earlier, first.nullifier()).unwrap();
         }
     }
@@ -1354,7 +1354,7 @@ fn zsa_issue_note_rho_is_bound_to_its_index() {
 
     // The swap breaks the signature, so verify the actions alone; they check rho first.
     let tx = read(&swapped);
-    let nf = tx.zsa_bundle().unwrap().actions().first().nullifier();
+    let nf = tx.ironwood_bundle().unwrap().actions().first().nullifier();
     let err = verify_issue_bundle_actions(tx.issue_bundle().unwrap(), |_| None, nf).unwrap_err();
     assert_eq!(err, IncorrectRhoDerivation);
 }

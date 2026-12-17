@@ -694,7 +694,7 @@ where
         nu_zsa: Some(sapling_activation),
         ..TestBuilder::<(), ()>::DEFAULT_NETWORK
     };
-    let st = TestDsl::from(
+    let mut st = TestDsl::from(
         TestBuilder::new()
             .with_network(network)
             .with_data_store_factory(ds_factory)
@@ -708,6 +708,9 @@ where
         .orchard()
         .unwrap()
         .address_at(0u32, ::orchard::keys::Scope::External);
+    let ufvks = [(zip32::AccountId::ZERO, ufvk.clone())]
+        .into_iter()
+        .collect();
     let scanning_keys = ScanningKeys::from_account_ufvks([(zip32::AccountId::ZERO, ufvk)]);
 
     // Both transactions pay the wallet, the vZSA one first.
@@ -717,8 +720,12 @@ where
         build_ironwood_coinbase_tx(&network, height, TxVersion::VZsa, value, recipient, true);
     let (v6_tx, v6_output_index) =
         build_ironwood_coinbase_tx(&network, height, TxVersion::V6, value, recipient, false);
+    // `decrypt_transaction`, which also feeds `decrypt_and_store_transaction`, gives the wallet
+    // no note of the ZSA bundle, although the bundle pays the wallet's address.
+    let d_tx = decrypt_transaction(&network, Some(height), None, &vzsa_tx, &ufvks);
+    assert!(d_tx.ironwood_outputs().is_empty());
     let vzsa_txid = vzsa_tx.txid();
-    let zsa_actions = vzsa_tx.zsa_bundle().unwrap().actions();
+    let zsa_actions = vzsa_tx.ironwood_bundle().unwrap().actions();
     let issue_actions = vzsa_tx.issue_bundle().unwrap().actions();
     // The ZSA actions, then the issued notes, which include a reference note.
     let vzsa_commitment_count =
@@ -783,6 +790,55 @@ where
         &Nullifiers::empty(),
     );
     assert_only_last_is_checkpoint(scanned.ironwood().commitments(), height);
+
+    // The wallet stores no ZSA note even if a decryption path that picks the domain from the
+    // bundle gives it one.
+    let (vzsa_tx, _) =
+        build_ironwood_coinbase_tx(&network, height, TxVersion::VZsa, value, recipient, true);
+    let ivk = st
+        .get_account()
+        .usk()
+        .to_unified_full_viewing_key()
+        .orchard()
+        .unwrap()
+        .to_ivk(::orchard::keys::Scope::External);
+    let account_id = st.get_account().id();
+    let zsa_outputs: Vec<_> = vzsa_tx
+        .ironwood_bundle()
+        .unwrap()
+        .decrypt_outputs_with_keys(&[ivk])
+        .into_iter()
+        .map(|(index, _, note, _, memo)| {
+            crate::DecryptedOutput::new(
+                index,
+                (note, ::orchard::ValuePool::Ironwood),
+                ShieldedPool::Ironwood,
+                account_id,
+                MemoBytes::from_bytes(&memo).unwrap(),
+                crate::TransferType::Incoming,
+            )
+        })
+        .collect();
+    assert!(!zsa_outputs.is_empty());
+    st.wallet_mut().update_chain_tip(height).unwrap();
+    st.wallet_mut()
+        .store_decrypted_tx(DecryptedTransaction::new(
+            Some(height),
+            &vzsa_tx,
+            vec![],
+            vec![],
+            zsa_outputs,
+        ))
+        .unwrap();
+    let received = st
+        .wallet()
+        .get_received_outputs(
+            vzsa_tx.txid(),
+            TargetHeight::from(height + 1),
+            ConfirmationsPolicy::default(),
+        )
+        .unwrap();
+    assert!(received.is_empty());
 
     fn assert_only_last_is_checkpoint<N>(
         commitments: &[(N, Retention<BlockHeight>)],

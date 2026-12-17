@@ -530,7 +530,6 @@ where
         let ironwood_spends = {
             let (ironwood_spends, ironwood_unlinked_nullifiers) = tx
                 .ironwood_bundle()
-                .or(tx.zsa_bundle())
                 .map(|bundle| {
                     find_spent(
                         bundle.actions().iter(),
@@ -633,13 +632,12 @@ where
         orchard_note_commitments.append(&mut orchard_nc);
 
         // The note commitments of a vZSA bundle belong to the Ironwood tree. Its notes are not
-        // received, because it is left out of trial decryption above.
+        // received, because trial decryption above uses the Ironwood domain, which rejects them.
         #[cfg(feature = "orchard")]
         let last_ironwood_in_block = pos_tracker.tx_contains_last_ironwood_actions_in_block(&tx);
         #[cfg(feature = "orchard")]
         let (ironwood_outputs, mut ironwood_nc) = tx
             .ironwood_bundle()
-            .or(tx.zsa_bundle())
             .map(|bundle| {
                 find_received(
                     height,
@@ -806,10 +804,7 @@ fn orchard_action_count(tx: &Transaction) -> u32 {
 /// can never add more than `u32::MAX` commitments.
 #[cfg(feature = "orchard")]
 fn ironwood_commitment_count(tx: &Transaction) -> u32 {
-    let actions = tx
-        .ironwood_bundle()
-        .or(tx.zsa_bundle())
-        .map_or(0, |b| b.actions().len());
+    let actions = tx.ironwood_bundle().map_or(0, |b| b.actions().len());
     u32::try_from(actions + issued_note_count(tx))
         .expect("Ironwood commitment count cannot exceed a u32")
 }

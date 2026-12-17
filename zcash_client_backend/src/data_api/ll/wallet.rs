@@ -37,6 +37,9 @@ use super::{LowLevelWalletRead, LowLevelWalletWrite, TxMeta};
 #[cfg(feature = "orchard")]
 use crate::data_api::anchor_retention::{AnchorRetentionInterval, PoolMigrationParams};
 
+#[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
+use {crate::wallet::Note, orchard::note::NoteVersion};
+
 #[cfg(feature = "transparent-inputs")]
 use {
     crate::data_api::Account,
@@ -986,7 +989,6 @@ where
         #[cfg(feature = "orchard")]
         d_tx.tx()
             .ironwood_bundle()
-            .or(d_tx.tx().zsa_bundle())
             .iter()
             .flat_map(|b| b.actions().iter())
             .map(|action| action.nullifier()),
@@ -1308,6 +1310,13 @@ where
     Output: ReceivedShieldedOutput<AccountId = <DbT as LowLevelWalletRead>::AccountId>,
 {
     for output in outputs {
+        // TODO: Store ZSA notes once the wallet supports ZSA. Until then the wallet skips them, as
+        // notes it cannot decrypt.
+        #[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
+        if matches!(output.to_wallet_note(), Note::Orchard { note, .. } if note.version() == NoteVersion::ZSA)
+        {
+            continue;
+        }
         let sent_output = match output.transfer_type() {
             TransferType::Outgoing => {
                 let note = output.to_wallet_note();
