@@ -79,6 +79,12 @@ use std::collections::BTreeSet;
 use zcash_primitives::block::{Block, BlockHeaderData};
 use zcash_protocol::PoolType;
 
+#[cfg(all(feature = "orchard", feature = "pczt", zcash_unstable = "nuzsa"))]
+use ::orchard::{
+    issuance::{IssueInfo, auth::IssueAuthKey, compute_asset_desc_hash},
+    value::NoteValue,
+};
+
 #[cfg(feature = "orchard")]
 use {
     super::orchard::OrchardPoolTester,
@@ -560,6 +566,288 @@ pub fn scan_full_block_detects_outputs<T: ShieldedPoolTester>(
         matches!(last_retention, Some(Retention::Checkpoint { id, .. }) if id == h),
         "final note commitment should be a checkpoint at height {h:?}, got {last_retention:?}",
     );
+}
+
+/// Builds a coinbase transaction of the given version with one Ironwood output of ZEC, and returns
+/// it with the index of that output's action. With `issue`, the transaction also issues a new
+/// asset to `recipient`.
+#[cfg(all(feature = "orchard", feature = "pczt", zcash_unstable = "nuzsa"))]
+fn build_ironwood_coinbase_tx(
+    network: &LocalNetwork,
+    height: BlockHeight,
+    version: TxVersion,
+    value: Zatoshis,
+    recipient: ::orchard::Address,
+    issue: bool,
+) -> (Transaction, usize) {
+    let miner_data = None;
+    let mut builder = Builder::new(*network, height, BuildConfig::Coinbase { miner_data });
+    builder.propose_version::<Infallible>(version).unwrap();
+    builder
+        .add_ironwood_output::<Infallible>(
+            None,
+            recipient,
+            value,
+            ::orchard::note::AssetBase::zatoshi(),
+            MemoBytes::empty(),
+        )
+        .unwrap();
+    if issue {
+        let isk = IssueAuthKey::from_zip32_seed(&[1; 32], 1, 0).unwrap();
+        let asset_desc_hash = compute_asset_desc_hash(&NonEmpty::from_slice(b"asset").unwrap());
+        let issue_info = IssueInfo {
+            recipient,
+            value: NoteValue::from_raw(1),
+        };
+        builder
+            .init_issuance_bundle::<Infallible>(isk, asset_desc_hash, Some(issue_info), true, OsRng)
+            .unwrap();
+    }
+    let build_result = builder
+        .build(
+            &TransparentSigningSet::new(),
+            &[],
+            &[],
+            OsRng,
+            &LocalTxProver::bundled(),
+            &LocalTxProver::bundled(),
+            &StandardFeeRule::Zip317,
+            crate::no_new_assets,
+        )
+        .unwrap();
+    let output_index = build_result.ironwood_meta().output_action_index(0).unwrap();
+
+    // `Transaction` cannot be cloned, so take an owned copy through its encoding.
+    let mut tx_bytes = vec![];
+    build_result.transaction().write(&mut tx_bytes).unwrap();
+    let branch_id = consensus::BranchId::for_height(network, height);
+    (
+        Transaction::read(&tx_bytes[..], branch_id).unwrap(),
+        output_index,
+    )
+}
+
+/// Decrypts and scans a block of `txs` at `height`, with empty note commitment trees before it.
+#[cfg(all(feature = "orchard", feature = "pczt", zcash_unstable = "nuzsa"))]
+fn scan_one_full_block(
+    network: &LocalNetwork,
+    height: BlockHeight,
+    txs: NonEmpty<Transaction>,
+    scanning_keys: &ScanningKeys<zip32::AccountId, (zip32::AccountId, Scope)>,
+    nullifiers: &Nullifiers<zip32::AccountId>,
+) -> data_api::ScannedBlock<zip32::AccountId> {
+    let header = BlockHeaderData {
+        version: 4,
+        prev_block: BlockHash([0; 32]),
+        merkle_root: [0; 32],
+        final_sapling_root: [0; 32],
+        time: 0,
+        bits: 0,
+        nonce: [0; 32],
+        solution: vec![],
+    }
+    .freeze()
+    .unwrap();
+    let block = Block::from_parts(header, txs, height);
+    let prior_block_metadata =
+        BlockMetadata::from_parts(height - 1, BlockHash([0; 32]), Some(0), Some(0), Some(0));
+
+    let (header, vtx) = decrypt_block(network, block, scanning_keys);
+    #[cfg(feature = "transparent-inputs")]
+    let scanned = scan_block(
+        network,
+        height,
+        &header,
+        vtx,
+        scanning_keys,
+        nullifiers,
+        Some(&prior_block_metadata),
+        |_addr| Ok::<_, Infallible>(None),
+    );
+    #[cfg(not(feature = "transparent-inputs"))]
+    let scanned = scan_block::<_, _, _, Infallible>(
+        network,
+        height,
+        &header,
+        vtx,
+        scanning_keys,
+        nullifiers,
+        Some(&prior_block_metadata),
+    );
+    scanned.expect("scanning the block succeeds")
+}
+
+/// The ZSA actions and issued notes of a vZSA transaction in a full block take their places in the
+/// Ironwood note commitment tree, and its actions can spend wallet notes, but the wallet receives
+/// none of its notes.
+#[cfg(all(feature = "orchard", feature = "pczt", zcash_unstable = "nuzsa"))]
+pub fn scan_full_block_counts_vzsa_actions<Dsf>(ds_factory: Dsf, cache: impl TestCache)
+where
+    Dsf: DataStoreFactory,
+{
+    let sapling_activation = TestBuilder::<(), ()>::DEFAULT_NETWORK.sapling.unwrap();
+    let network = LocalNetwork {
+        nu6: Some(sapling_activation),
+        nu6_1: Some(sapling_activation),
+        nu6_2: Some(sapling_activation),
+        nu6_3: Some(sapling_activation),
+        nu_zsa: Some(sapling_activation),
+        ..TestBuilder::<(), ()>::DEFAULT_NETWORK
+    };
+    let mut st = TestDsl::from(
+        TestBuilder::new()
+            .with_network(network)
+            .with_data_store_factory(ds_factory)
+            .with_block_cache(cache)
+            .with_account_from_sapling_activation(BlockHash([0; 32])),
+    )
+    .build::<OrchardPoolTester>();
+
+    let ufvk = st.get_account().usk().to_unified_full_viewing_key();
+    let recipient = ufvk
+        .orchard()
+        .unwrap()
+        .address_at(0u32, ::orchard::keys::Scope::External);
+    let ufvks = [(zip32::AccountId::ZERO, ufvk.clone())]
+        .into_iter()
+        .collect();
+    let scanning_keys = ScanningKeys::from_account_ufvks([(zip32::AccountId::ZERO, ufvk)]);
+
+    // Both transactions pay the wallet, the vZSA one first.
+    let height = sapling_activation;
+    let value = Zatoshis::const_from_u64(10_000);
+    let (vzsa_tx, _) =
+        build_ironwood_coinbase_tx(&network, height, TxVersion::VZsa, value, recipient, true);
+    let (v6_tx, v6_output_index) =
+        build_ironwood_coinbase_tx(&network, height, TxVersion::V6, value, recipient, false);
+    // `decrypt_transaction`, which also feeds `decrypt_and_store_transaction`, gives the wallet
+    // no note of the ZSA bundle, although the bundle pays the wallet's address.
+    let d_tx = decrypt_transaction(&network, Some(height), None, &vzsa_tx, &ufvks);
+    assert!(d_tx.ironwood_outputs().is_empty());
+    let vzsa_txid = vzsa_tx.txid();
+    let zsa_actions = vzsa_tx.ironwood_bundle().unwrap().actions();
+    let issue_actions = vzsa_tx.issue_bundle().unwrap().actions();
+    // The ZSA actions, then the issued notes, which include a reference note.
+    let vzsa_commitment_count =
+        zsa_actions.len() + issue_actions.iter().map(|a| a.notes().len()).sum::<usize>();
+    let ironwood_action_count =
+        vzsa_commitment_count + v6_tx.ironwood_bundle().unwrap().actions().len();
+
+    // The wallet treats the nullifier of the first ZSA action as one of its notes.
+    let nullifiers = Nullifiers::new(
+        vec![],
+        vec![],
+        vec![(zip32::AccountId::ZERO, *zsa_actions.first().nullifier())],
+    );
+
+    let scanned = scan_one_full_block(
+        &network,
+        height,
+        NonEmpty::from_vec(vec![vzsa_tx, v6_tx]).unwrap(),
+        &scanning_keys,
+        &nullifiers,
+    );
+
+    assert_eq!(
+        scanned.ironwood().commitments().len(),
+        ironwood_action_count
+    );
+    assert_eq!(
+        scanned.ironwood().final_tree_size(),
+        u32::try_from(ironwood_action_count).unwrap()
+    );
+    // The V6 transaction ends the block, so the checkpoint is its last commitment, and no vZSA
+    // commitment is one.
+    assert_only_last_is_checkpoint(scanned.ironwood().commitments(), height);
+
+    // Only the V6 note is received, and its position comes after the vZSA commitments.
+    let received: Vec<_> = scanned
+        .transactions()
+        .iter()
+        .flat_map(|wtx| wtx.ironwood_outputs())
+        .collect();
+    assert_eq!(received.len(), 1);
+    assert_eq!(
+        received[0].note_commitment_tree_position(),
+        Position::from(u64::try_from(vzsa_commitment_count + v6_output_index).unwrap())
+    );
+
+    let vzsa_wtx = scanned
+        .transactions()
+        .iter()
+        .find(|wtx| wtx.txid() == vzsa_txid)
+        .expect("the vZSA transaction spends a wallet note");
+    assert_eq!(vzsa_wtx.ironwood_spends().len(), 1);
+
+    // When the vZSA transaction ends the block, its last issued note is the block's checkpoint.
+    let (vzsa_tx, _) =
+        build_ironwood_coinbase_tx(&network, height, TxVersion::VZsa, value, recipient, true);
+    let scanned = scan_one_full_block(
+        &network,
+        height,
+        NonEmpty::singleton(vzsa_tx),
+        &scanning_keys,
+        &Nullifiers::empty(),
+    );
+    assert_only_last_is_checkpoint(scanned.ironwood().commitments(), height);
+
+    // The wallet stores no ZSA note even if a decryption path that picks the domain from the
+    // bundle gives it one.
+    let (vzsa_tx, _) =
+        build_ironwood_coinbase_tx(&network, height, TxVersion::VZsa, value, recipient, true);
+    let ivk = st
+        .get_account()
+        .usk()
+        .to_unified_full_viewing_key()
+        .orchard()
+        .unwrap()
+        .to_ivk(::orchard::keys::Scope::External);
+    let account_id = st.get_account().id();
+    let zsa_outputs: Vec<_> = vzsa_tx
+        .ironwood_bundle()
+        .unwrap()
+        .decrypt_outputs_with_keys(&[ivk])
+        .into_iter()
+        .map(|(index, _, note, _, memo)| {
+            crate::DecryptedOutput::new(
+                index,
+                (note, ::orchard::ValuePool::Ironwood),
+                ShieldedPool::Ironwood,
+                account_id,
+                MemoBytes::from_bytes(&memo).unwrap(),
+                crate::TransferType::Incoming,
+            )
+        })
+        .collect();
+    assert!(!zsa_outputs.is_empty());
+    st.wallet_mut().update_chain_tip(height).unwrap();
+    st.wallet_mut()
+        .store_decrypted_tx(DecryptedTransaction::new(
+            Some(height),
+            &vzsa_tx,
+            vec![],
+            vec![],
+            zsa_outputs,
+        ))
+        .unwrap();
+    let received = st
+        .wallet()
+        .get_received_outputs(
+            vzsa_tx.txid(),
+            TargetHeight::from(height + 1),
+            ConfirmationsPolicy::default(),
+        )
+        .unwrap();
+    assert!(received.is_empty());
+
+    fn assert_only_last_is_checkpoint<N>(
+        commitments: &[(N, Retention<BlockHeight>)],
+        height: BlockHeight,
+    ) {
+        let (last, others) = commitments.split_last().unwrap();
+        assert!(matches!(last.1, Retention::Checkpoint { id, .. } if id == height));
+        assert!(others.iter().all(|(_, r)| !r.is_checkpoint()));
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -8970,6 +9258,27 @@ where
 
     let account_id = st.get_account().id();
     let network = *st.network();
+
+    // The wallet does not build vZSA, so it refuses a request for it at any height.
+    #[cfg(zcash_unstable = "nuzsa")]
+    assert_matches!(
+        propose_transfer::<_, _, _, _, Infallible>(
+            st.wallet_mut(),
+            &network,
+            account_id,
+            &input_selector,
+            &change_strategy,
+            request.clone(),
+            ConfirmationsPolicy::MIN,
+            &SpendPolicy::default(),
+            None,
+            Some(TxVersion::VZsa),
+        ),
+        Err(Error::Proposal(ProposalError::UnsupportedTxVersion(
+            TxVersion::VZsa
+        )))
+    );
+
     // The test network's most recent upgrade is NU5, so version 5 is a valid explicit request.
     let proposal = propose_transfer::<_, _, _, _, Infallible>(
         st.wallet_mut(),
@@ -8995,15 +9304,16 @@ where
         .expect("the serialized proposal decodes");
     assert_eq!(decoded.proposed_version(), Some(TxVersion::V5));
 
-    // A version 7 request survives the same round-trip.
+    // The wallet does not build vZSA, so a proposal that requests it does not decode.
     #[cfg(zcash_unstable = "nuzsa")]
     {
         let mut vzsa_proto = crate::proto::proposal::Proposal::from_standard_proposal(&proposal);
         vzsa_proto.proposed_version = Some(TxVersion::VZsa.header());
-        let decoded_vzsa = vzsa_proto
-            .try_into_standard_proposal(&network, st.wallet())
-            .expect("a proposal that requests version 7 decodes");
-        assert_eq!(decoded_vzsa.proposed_version(), Some(TxVersion::VZsa));
+        assert_matches!(
+            vzsa_proto.try_into_standard_proposal(&network, st.wallet()),
+            Err(crate::proto::ProposalDecodingError::ProposedVersionInvalid(header))
+                if header == TxVersion::VZsa.header()
+        );
     }
 
     // A proposal serialized without the field (as an older serializer produced) decodes with no
