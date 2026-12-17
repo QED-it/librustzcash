@@ -2686,6 +2686,7 @@ where
     #[cfg(feature = "orchard")]
     let orchard_external_ivk = orchard_fvk.to_ivk(orchard::keys::Scope::External);
     #[cfg(feature = "orchard")]
+    #[allow(clippy::disallowed_methods)] // The wallet builds no vZSA, so there is no ZSA note.
     let orchard_outputs = build_state.orchard_output_meta.into_iter().enumerate().map(
         |(i, (recipient, value, memo))| {
             let output_index = build_result
@@ -2722,6 +2723,7 @@ where
     );
 
     #[cfg(feature = "orchard")]
+    #[allow(clippy::disallowed_methods)] // The wallet builds no vZSA, so there is no ZSA note.
     let ironwood_outputs = build_state
         .ironwood_output_meta
         .into_iter()

@@ -1,0 +1,13 @@
+# The wallet does not support ZSA notes yet, so it decrypts the Ironwood slot only under
+# `IronwoodDomain`, which rejects them. These orchard helpers pick the domain from the bundle
+# version, so they would decrypt the ZSA bundle of a vZSA transaction.
+disallowed-methods = [
+    { path = "orchard::bundle::Bundle::decrypt_output_with_key", reason = "decrypts ZSA notes in vZSA, use IronwoodDomain" },
+    { path = "orchard::bundle::Bundle::decrypt_outputs_with_keys", reason = "decrypts ZSA notes in vZSA, use IronwoodDomain" },
+    { path = "orchard::bundle::Bundle::recover_output_with_ovk", reason = "decrypts ZSA notes in vZSA, use IronwoodDomain" },
+    { path = "orchard::bundle::Bundle::recover_outputs_with_ovks", reason = "decrypts ZSA notes in vZSA, use IronwoodDomain" },
+]
+disallowed-types = [
+    { path = "orchard::note_encryption::ZSAVersion", reason = "the wallet does not support ZSA notes" },
+    { path = "orchard::note_encryption::ZSADomain", reason = "the wallet does not support ZSA notes" },
+]
