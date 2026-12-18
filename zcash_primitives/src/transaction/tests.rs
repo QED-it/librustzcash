@@ -818,7 +818,13 @@ fn check_roundtrip(tx: Transaction) -> Result<(), TestCaseError> {
     );
 
     #[cfg(zcash_unstable = "nuzsa")]
-    if tx.issue_bundle.is_some() {
+    {
+        prop_assert_eq!(
+            tx.ironwood_bundle()
+                .map(|b| (*b.value_balance(), b.actions().len())),
+            txo.ironwood_bundle()
+                .map(|b| (*b.value_balance(), b.actions().len()))
+        );
         prop_assert_eq!(tx.issue_bundle.as_ref(), txo.issue_bundle.as_ref());
     }
     #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
