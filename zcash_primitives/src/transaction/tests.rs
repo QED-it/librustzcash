@@ -1325,9 +1325,26 @@ fn zsa_tx_format_and_digests() {
     }
 }
 
+/// The shielded sighash of a vZSA transaction that has no transparent bundle.
+#[cfg(all(test, zcash_unstable = "nuzsa"))]
+pub(super) fn vzsa_shielded_sighash(tx: &Transaction) -> [u8; 32] {
+    assert!(tx.transparent_bundle().is_none());
+    let tx_data = TransactionData::<TestUnauthorized>::from_parts_vzsa(
+        tx.consensus_branch_id(),
+        tx.lock_time(),
+        tx.expiry_height(),
+        None,
+        tx.ironwood_bundle().cloned(),
+        tx.issue_bundle().cloned(),
+    );
+    let txid_parts = tx_data.digest(TxIdDigester);
+    let sighash = vzsa_signature_hash(&tx_data, &SignableInput::Shielded, &txid_parts);
+    sighash.as_bytes().try_into().unwrap()
+}
+
 /// The record of an Asset issued, and not finalized, in an earlier transaction.
 #[cfg(all(test, zcash_unstable = "nuzsa"))]
-fn issued_earlier(asset: AssetBase) -> AssetRecord {
+pub(super) fn issued_earlier(asset: AssetBase) -> AssetRecord {
     // Only the reference note's value, recipient and asset are fixed; rho and rseed are arbitrary.
     let rho = Rho::from_bytes(&Default::default()).unwrap();
     let rseed = RandomSeed::from_bytes(Default::default(), &rho).unwrap();

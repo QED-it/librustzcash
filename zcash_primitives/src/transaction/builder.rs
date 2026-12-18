@@ -2398,12 +2398,15 @@ mod tests {
     #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     use {
         super::DeferredPcztBuilder,
-        crate::transaction::fees::zip317,
+        crate::transaction::{
+            fees::zip317,
+            tests::{issued_earlier, vzsa_shielded_sighash},
+        },
         nonempty::NonEmpty,
         orchard::{
             bundle::BundleVersion,
             issuance::auth::{IssueAuthKey, IssueValidatingKey},
-            issuance::{IssueInfo, compute_asset_desc_hash},
+            issuance::{IssueInfo, compute_asset_desc_hash, verify_issue_bundle},
             keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
             note::{AssetBase, AssetId, Note, NoteVersion, RandomSeed, Rho},
             note_encryption::{NoteEncryptionDomain, ZSAVersion},
@@ -4152,6 +4155,16 @@ mod tests {
             tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
             Some(Zatoshis::const_from_u64(EXPECTED_FEE))
         );
+
+        // The issue bundle passes the consensus check, with asset 1 issued earlier.
+        let first_nullifier = tx.ironwood_bundle().unwrap().actions().first().nullifier();
+        verify_issue_bundle(
+            tx.issue_bundle().unwrap(),
+            vzsa_shielded_sighash(tx),
+            |asset| (*asset == prev_issued).then(|| issued_earlier(*asset)),
+            first_nullifier,
+        )
+        .unwrap();
     }
 
     /// A vZSA transaction can move a custom asset: the ZSA note is spent from and paid back into
