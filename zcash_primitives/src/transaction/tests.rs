@@ -1555,3 +1555,32 @@ fn vzsa_refuses_sapling_and_orchard_bundles() {
     with_orchard.orchard_bundle = Some(orchard_bundle);
     assert_refused(with_orchard);
 }
+
+/// Only the vZSA format has an issuance slot, so `freeze` refuses a V6 transaction that holds an
+/// issuance bundle, whose txid would not commit to it.
+#[cfg(zcash_unstable = "nuzsa")]
+#[test]
+fn v6_refuses_an_issue_bundle() {
+    let mut runner = TestRunner::default();
+    let mut tx_data = TransactionData::<Authorized>::from_parts_v6(
+        BranchId::NuZsa,
+        0,
+        0u32.into(),
+        #[cfg(feature = "zip-233")]
+        Zatoshis::ZERO,
+        None,
+        None,
+        None,
+        None,
+    );
+    tx_data.issue_bundle = Some(
+        orchard::issuance::testing::arb_signed_issue_bundle(1)
+            .new_tree(&mut runner)
+            .unwrap()
+            .current(),
+    );
+    assert_eq!(
+        tx_data.freeze().unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+}

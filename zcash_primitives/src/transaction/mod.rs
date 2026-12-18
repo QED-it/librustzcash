@@ -841,6 +841,19 @@ impl<A: Authorization> TransactionData<A> {
         }
         Ok(())
     }
+
+    /// Returns an error if an issuance bundle is present in a version other than vZSA, as no
+    /// other format has a slot for it.
+    #[cfg(zcash_unstable = "nuzsa")]
+    fn check_issue_slot(&self) -> io::Result<()> {
+        if self.issue_bundle.is_some() && !self.version.supports_zsa() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "An issuance bundle can only be present in the vZSA transaction format.",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl TransactionData<Authorized> {
@@ -859,6 +872,8 @@ struct V6HeaderFragment {
 
 impl Transaction {
     fn from_data(data: TransactionData<Authorized>) -> io::Result<Self> {
+        #[cfg(zcash_unstable = "nuzsa")]
+        data.check_issue_slot()?;
         match data.version {
             TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 => Self::from_data_v4(data),
             TxVersion::V5 => Ok(Self::from_data_v5(data)),
