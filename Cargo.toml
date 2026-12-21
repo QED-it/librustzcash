@@ -242,7 +242,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 ] }
 
 [patch.crates-io]
-orchard = { git = "https://github.com/QED-it/orchard", rev = "f0d86091e20e32b85f8421f64165ac90324227bc" }
+orchard = { git = "https://github.com/zcash/orchard", rev = "ff1733876a2c9410de7955a7d642f48f8bff98f1" }
 halo2_gadgets = { git = "https://github.com/zcash/halo2", rev = "828fab66a72116a4a8ea0dc7d8895667d90dacf4" }
 halo2_poseidon = { git = "https://github.com/zcash/halo2", rev = "828fab66a72116a4a8ea0dc7d8895667d90dacf4" }
 halo2_proofs = { git = "https://github.com/zcash/halo2", rev = "828fab66a72116a4a8ea0dc7d8895667d90dacf4" }

@@ -213,6 +213,7 @@ where
 
             // FIXME: ZSA notes in a vZSA Ironwood slot need the ZSA domain, which a compact action
             // would have to select by ciphertext length. They are missed here too, as in `full`.
+            // Issued notes are missed too, see the TODO in `increment_over_compact_tx`.
             #[cfg(feature = "orchard")]
             self.ironwood.add_outputs(
                 block_hash,
@@ -737,6 +738,9 @@ impl PositionTracker {
         {
             self.orchard_tree_position +=
                 u32::try_from(tx.actions.len()).expect("Orchard action count cannot exceed a u32");
+            // TODO: A compact transaction does not carry the issued notes of a vZSA, so they are
+            // not added to the Ironwood tree. This needs a compact format change agreed with
+            // lightwalletd.
             self.ironwood_tree_position += u32::try_from(tx.ironwood_actions.len())
                 .expect("Ironwood action count cannot exceed a u32");
         }

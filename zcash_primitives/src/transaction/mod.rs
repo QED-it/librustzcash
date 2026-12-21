@@ -253,7 +253,7 @@ impl TxVersion {
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => TxVersion::V6,
             // vZSA is built only on request, so that code which does not know ZSA never builds it.
-            // The default is the version of the upgrade activated before NuZsa.
+            // The default is the version of the upgrade before NuZsa in activation order.
             #[cfg(zcash_unstable = "nuzsa")]
             BranchId::NuZsa => {
                 let preceding = NetworkUpgrade::NuZsa
