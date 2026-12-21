@@ -1326,7 +1326,7 @@ fn zsa_tx_format_and_digests() {
 }
 
 /// The shielded sighash of a vZSA transaction that has no transparent bundle.
-#[cfg(all(test, zcash_unstable = "nuzsa"))]
+#[cfg(all(test, feature = "circuits", zcash_unstable = "nuzsa"))]
 pub(super) fn vzsa_shielded_sighash(tx: &Transaction) -> [u8; 32] {
     assert!(tx.transparent_bundle().is_none());
     let tx_data = TransactionData::<TestUnauthorized>::from_parts_vzsa(
