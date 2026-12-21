@@ -932,12 +932,12 @@ impl PositionTracker {
         self.contains_last_orchard_actions(orchard_action_count(tx))
     }
 
-    /// Returns `true` if a transaction contributing `ironwood_action_count` actions would
-    /// bring the Ironwood tree position up to the block's final Ironwood tree size; that is,
+    /// Returns `true` if a transaction contributing `ironwood_commitment_count` note commitments
+    /// would bring the Ironwood tree position up to the block's final Ironwood tree size; that is,
     /// such a transaction contains the last Ironwood output in the block.
     #[cfg(feature = "orchard")]
-    fn contains_last_ironwood_actions(&self, ironwood_action_count: u32) -> bool {
-        self.ironwood_tree_position + ironwood_action_count == self.ironwood_final_tree_size
+    fn contains_last_ironwood_actions(&self, ironwood_commitment_count: u32) -> bool {
+        self.ironwood_tree_position + ironwood_commitment_count == self.ironwood_final_tree_size
     }
 
     #[cfg(feature = "orchard")]
@@ -951,13 +951,13 @@ impl PositionTracker {
         &mut self,
         sapling_output_count: u32,
         #[cfg(feature = "orchard")] orchard_action_count: u32,
-        #[cfg(feature = "orchard")] ironwood_action_count: u32,
+        #[cfg(feature = "orchard")] ironwood_commitment_count: u32,
     ) {
         self.sapling_tree_position += sapling_output_count;
         #[cfg(feature = "orchard")]
         {
             self.orchard_tree_position += orchard_action_count;
-            self.ironwood_tree_position += ironwood_action_count;
+            self.ironwood_tree_position += ironwood_commitment_count;
         }
     }
 
