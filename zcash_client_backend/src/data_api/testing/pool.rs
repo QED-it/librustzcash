@@ -730,7 +730,7 @@ where
     // The ZSA actions, then the issued notes, which include a reference note.
     let vzsa_commitment_count =
         zsa_actions.len() + issue_actions.iter().map(|a| a.notes().len()).sum::<usize>();
-    let ironwood_action_count =
+    let ironwood_commitment_count =
         vzsa_commitment_count + v6_tx.ironwood_bundle().unwrap().actions().len();
 
     // The wallet treats the nullifier of the first ZSA action as one of its notes.
@@ -750,11 +750,11 @@ where
 
     assert_eq!(
         scanned.ironwood().commitments().len(),
-        ironwood_action_count
+        ironwood_commitment_count
     );
     assert_eq!(
         scanned.ironwood().final_tree_size(),
-        u32::try_from(ironwood_action_count).unwrap()
+        u32::try_from(ironwood_commitment_count).unwrap()
     );
     // The V6 transaction ends the block, so the checkpoint is its last commitment, and no vZSA
     // commitment is one.

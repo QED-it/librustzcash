@@ -1310,8 +1310,8 @@ where
     Output: ReceivedShieldedOutput<AccountId = <DbT as LowLevelWalletRead>::AccountId>,
 {
     for output in outputs {
-        // TODO: Store ZSA notes once the wallet supports ZSA. Until then the wallet skips them, as
-        // notes it cannot decrypt.
+        // TODO: Store ZSA notes once the wallet supports ZSA. Until then the wallet skips them,
+        // because it does not record a note's asset and would count another asset as ZEC.
         #[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
         if matches!(output.to_wallet_note(), Note::Orchard { note, .. } if note.version() == NoteVersion::ZSA)
         {
