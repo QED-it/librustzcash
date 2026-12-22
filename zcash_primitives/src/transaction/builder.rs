@@ -4190,11 +4190,12 @@ mod tests {
         use rand_core::RngCore;
 
         const ZEC_NOTE_VALUE: u64 = 10_000_000;
+        const ASSET_VALUE: u64 = 42;
+
         // Two Ironwood actions, which is also the ZIP 317 grace count, so the fee is the
         // marginal fee twice over.
-        const EXPECTED_FEE: u64 = 2 * 5_000;
-        const ZEC_OUTPUT_VALUE: u64 = ZEC_NOTE_VALUE - EXPECTED_FEE;
-        const ASSET_VALUE: u64 = 42;
+        let expected_fee = (zip317::MARGINAL_FEE * 2usize).unwrap();
+        let zec_output_value = (Zatoshis::const_from_u64(ZEC_NOTE_VALUE) - expected_fee).unwrap();
 
         let mut rng = OsRng;
         let network = nu_zsa_test_network();
@@ -4297,7 +4298,7 @@ mod tests {
             .add_ironwood_output::<zip317::FeeRule>(
                 Some(fvk.to_ovk(Scope::External)),
                 recipient,
-                Zatoshis::from_u64(ZEC_OUTPUT_VALUE).unwrap(),
+                zec_output_value,
                 #[cfg(zcash_unstable = "nuzsa")]
                 AssetBase::zatoshi(),
                 MemoBytes::empty(),
@@ -4317,7 +4318,7 @@ mod tests {
 
         assert_eq!(
             tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
-            Some(Zatoshis::const_from_u64(EXPECTED_FEE))
+            Some(expected_fee)
         );
 
         let bundle = tx.ironwood_bundle().unwrap();
@@ -4397,8 +4398,8 @@ mod tests {
     fn spend_v3_note_in_vzsa() {
         const NOTE_VALUE: u64 = 10_000_000;
         // Two Ironwood actions, two issued notes (the reference note and the issued one) and
-        // the new asset's 100, at the marginal fee of 5_000.
-        const EXPECTED_FEE: u64 = (2 + 2 + 100) * 5_000;
+        // the creation of one asset.
+        let expected_fee = (zip317::MARGINAL_FEE * (2 + 2 + zip317::CREATION_COST)).unwrap();
 
         let network = nu_zsa_test_network();
         let tx_height = network.activation_height(NetworkUpgrade::NuZsa).unwrap();
@@ -4460,7 +4461,7 @@ mod tests {
             .add_ironwood_output::<zip317::FeeRule>(
                 Some(fvk.to_ovk(Scope::External)),
                 recipient,
-                Zatoshis::from_u64(NOTE_VALUE - EXPECTED_FEE).unwrap(),
+                (Zatoshis::const_from_u64(NOTE_VALUE) - expected_fee).unwrap(),
                 AssetBase::zatoshi(),
                 MemoBytes::empty(),
             )
@@ -4500,7 +4501,7 @@ mod tests {
         );
         assert_eq!(
             tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
-            Some(Zatoshis::const_from_u64(EXPECTED_FEE))
+            Some(expected_fee)
         );
         // The issued notes take their rho from the first nullifier of the ZSA bundle.
         let first_nullifier = bundle.actions().first().nullifier();
@@ -4515,10 +4516,11 @@ mod tests {
         use rand_core::RngCore;
 
         const ZEC_NOTE_VALUE: u64 = 10_000_000;
-        // Two Ironwood actions, which is also the ZIP 317 grace count.
-        const EXPECTED_FEE: u64 = 2 * 5_000;
-        const ZEC_OUTPUT_VALUE: u64 = ZEC_NOTE_VALUE - EXPECTED_FEE;
         const BURN_VALUE: u64 = 7;
+
+        // Two Ironwood actions, which is also the ZIP 317 grace count.
+        let expected_fee = (zip317::MARGINAL_FEE * 2usize).unwrap();
+        let zec_output_value = (Zatoshis::const_from_u64(ZEC_NOTE_VALUE) - expected_fee).unwrap();
 
         let mut rng = OsRng;
         let network = nu_zsa_test_network();
@@ -4606,7 +4608,7 @@ mod tests {
             .add_ironwood_output::<zip317::FeeRule>(
                 Some(fvk.to_ovk(Scope::External)),
                 recipient,
-                Zatoshis::from_u64(ZEC_OUTPUT_VALUE).unwrap(),
+                zec_output_value,
                 AssetBase::zatoshi(),
                 MemoBytes::empty(),
             )
@@ -4629,7 +4631,7 @@ mod tests {
 
         assert_eq!(
             tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
-            Some(Zatoshis::const_from_u64(EXPECTED_FEE))
+            Some(expected_fee)
         );
         assert!(
             tx.ironwood_bundle()

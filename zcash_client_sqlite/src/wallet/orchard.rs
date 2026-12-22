@@ -2468,6 +2468,10 @@ pub(crate) mod tests {
         #[cfg(zcash_unstable = "nuzsa")]
         #[test]
         fn wallet_records_its_ironwood_note_spent_by_vzsa() {
+            const RECEIVED_VALUE: Zatoshis = Zatoshis::const_from_u64(100_000);
+            // One spend and one output, which make two Ironwood actions.
+            let fee = (zip317::MARGINAL_FEE * 2usize).unwrap();
+
             let activation = BlockHeight::from_u32(100_000);
             let network = LocalNetwork {
                 nu6: Some(activation),
@@ -2486,11 +2490,8 @@ pub(crate) mod tests {
 
             let account = st.test_account().cloned().unwrap();
             let fvk = IronwoodFvk(OrchardPoolTester::test_account_fvk(&st));
-            let (received_height, _, _) = st.generate_next_block(
-                &fvk,
-                AddressType::DefaultExternal,
-                Zatoshis::const_from_u64(100_000),
-            );
+            let (received_height, _, _) =
+                st.generate_next_block(&fvk, AddressType::DefaultExternal, RECEIVED_VALUE);
             st.scan_cached_blocks(received_height, 1);
             for _ in 0..5 {
                 let (h, _) = st.generate_empty_block();
@@ -2562,7 +2563,7 @@ pub(crate) mod tests {
                 .add_ironwood_output::<zip317::FeeRule>(
                     None,
                     external_recipient,
-                    Zatoshis::const_from_u64(90_000),
+                    (RECEIVED_VALUE - fee).unwrap(),
                     ::orchard::note::AssetBase::zatoshi(),
                     MemoBytes::empty(),
                 )
