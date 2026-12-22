@@ -4482,6 +4482,8 @@ mod tests {
         let tx = build_result.transaction();
 
         let bundle = tx.ironwood_bundle().unwrap();
+        let vk = orchard::circuit::VerifyingKey::build(bundle.bundle_version().circuit_version());
+        bundle.verify_proof(&vk).unwrap();
         assert!(
             bundle
                 .actions()
