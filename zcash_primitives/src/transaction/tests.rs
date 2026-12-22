@@ -90,6 +90,16 @@ fn suggested_version_for_v5_branches_is_not_v6() {
     );
 }
 
+// NuZsa takes the default of Nu7, the upgrade before it (`nuzsa` requires `nu7`).
+#[cfg(zcash_unstable = "nuzsa")]
+#[test]
+fn suggested_version_at_nu_zsa_matches_nu7() {
+    assert_eq!(
+        TxVersion::suggested_for_branch(BranchId::NuZsa),
+        TxVersion::suggested_for_branch(BranchId::Nu7)
+    );
+}
+
 #[cfg(all(test, not(zcash_unstable = "nu7")))]
 #[test]
 fn v4_transactions_remain_valid_in_nu6_3() {

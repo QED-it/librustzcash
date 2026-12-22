@@ -53,10 +53,7 @@ use zcash_protocol::constants::{V6_TX_VERSION, V6_VERSION_GROUP_ID};
 use {
     crate::transaction::components::issuance,
     orchard::issuance::IssueBundle,
-    zcash_protocol::{
-        consensus::NetworkUpgrade,
-        constants::{VZSA_TX_VERSION, VZSA_VERSION_GROUP_ID},
-    },
+    zcash_protocol::constants::{VZSA_TX_VERSION, VZSA_VERSION_GROUP_ID},
 };
 
 pub use zcash_protocol::TxId;
@@ -253,14 +250,8 @@ impl TxVersion {
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => TxVersion::V6,
             // vZSA is built only on request, so that code which does not know ZSA never builds it.
-            // The default is the version of the upgrade before NuZsa in activation order.
             #[cfg(zcash_unstable = "nuzsa")]
-            BranchId::NuZsa => {
-                let preceding = NetworkUpgrade::NuZsa
-                    .preceding()
-                    .expect("NuZsa is not the first network upgrade");
-                Self::suggested_for_branch(preceding.branch_id())
-            }
+            BranchId::NuZsa => TxVersion::V6,
         }
     }
 
