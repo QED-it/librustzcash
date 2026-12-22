@@ -1434,8 +1434,12 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     /// The note must use [`orchard::note::NoteVersion::ZSA`]. An Ironwood note is spent with
     /// [`Self::add_ironwood_spend`], in a vZSA transaction as well.
     ///
-    /// Returns an error if the transaction is not vZSA, if the given note has another version, or
-    /// if the given Merkle path does not have the required Ironwood anchor for the note.
+    /// Returns an error:
+    /// - [`Error::ZsaRequiresVZsa`] if the transaction is not vZSA;
+    /// - [`Error::IronwoodBuilderNotAvailable`] if the builder has no Ironwood anchor;
+    /// - [`Error::IronwoodSpendUnsupportedNoteVersion`] if the given note has another version;
+    /// - [`Error::IronwoodSpend`] if the given Merkle path does not have the required Ironwood
+    ///   anchor for the note.
     #[cfg(zcash_unstable = "nuzsa")]
     pub fn add_ironwood_spend_zsa<FE>(
         &mut self,
