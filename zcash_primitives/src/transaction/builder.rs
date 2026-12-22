@@ -4179,7 +4179,7 @@ mod tests {
     }
 
     /// A vZSA transaction can move a custom asset: the ZSA note is spent from and paid back into
-    /// the Ironwood slot, while a separate ZEC note covers the fee.
+    /// the Ironwood slot, while an Ironwood (V3) ZEC note covers the fee.
     #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     #[test]
     fn transfer_custom_asset_in_vzsa() {
@@ -4207,7 +4207,7 @@ mod tests {
 
         // The notes are built directly rather than through a setup bundle: an output-only bundle
         // cannot carry a custom asset, because padding it would need a split note to spend.
-        let mut make_note = |value: u64, asset: AssetBase, rho_seed: u8| -> Note {
+        let mut make_note = |value: u64, asset: AssetBase, rho_seed: u8, version| -> Note {
             let rho = Option::from(Rho::from_bytes(&[rho_seed; 32])).unwrap();
             let rseed = loop {
                 let mut bytes = [0u8; 32];
@@ -4222,12 +4222,12 @@ mod tests {
                 asset,
                 rho,
                 rseed,
-                NoteVersion::ZSA,
+                version,
             ))
             .unwrap()
         };
-        let zec_note = make_note(ZEC_NOTE_VALUE, AssetBase::zatoshi(), 1);
-        let asset_note = make_note(ASSET_VALUE, asset, 2);
+        let zec_note = make_note(ZEC_NOTE_VALUE, AssetBase::zatoshi(), 1, NoteVersion::V3);
+        let asset_note = make_note(ASSET_VALUE, asset, 2, NoteVersion::ZSA);
 
         // Both notes share one commitment tree, so their witnesses share an anchor.
         let (anchor, zec_path, asset_path) = {
@@ -4274,7 +4274,7 @@ mod tests {
             .unwrap();
 
         builder
-            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
+            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
             .unwrap();
         builder
             .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), asset_note, asset_path)
@@ -4315,6 +4315,10 @@ mod tests {
             tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
             Some(Zatoshis::const_from_u64(EXPECTED_FEE))
         );
+
+        let bundle = tx.ironwood_bundle().unwrap();
+        let vk = orchard::circuit::VerifyingKey::build(bundle.bundle_version().circuit_version());
+        bundle.verify_proof(&vk).unwrap();
 
         // The custom asset must survive into a decryptable output of the Ironwood slot.
         let ivk = fvk.to_ivk(Scope::External).prepare();
