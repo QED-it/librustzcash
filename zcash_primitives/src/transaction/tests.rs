@@ -90,13 +90,16 @@ fn suggested_version_for_v5_branches_is_not_v6() {
     );
 }
 
-// NuZsa takes the default of Nu7, the upgrade before it (`nuzsa` requires `nu7`).
+// NuZsa must have the same version as the latest upgrade on mainnet.
 #[cfg(zcash_unstable = "nuzsa")]
 #[test]
-fn suggested_version_at_nu_zsa_matches_nu7() {
+fn suggested_version_at_nu_zsa_matches_latest_upgrade() {
+    let latest_branch_id =
+        BranchId::for_height(&zcash_protocol::consensus::MAIN_NETWORK, u32::MAX.into());
     assert_eq!(
         TxVersion::suggested_for_branch(BranchId::NuZsa),
-        TxVersion::suggested_for_branch(BranchId::Nu7)
+        TxVersion::suggested_for_branch(latest_branch_id),
+        "check the version for NuZsa in `suggested_for_branch`"
     );
 }
 
