@@ -1880,7 +1880,7 @@ pub(crate) mod tests {
         use transparent::builder::TransparentSigningSet;
 
         #[cfg(zcash_unstable = "nuzsa")]
-        use zcash_primitives::transaction::TxVersion;
+        use {rusqlite::Connection, zcash_primitives::transaction::TxVersion};
 
         // A network on which Ironwood (NU6.3) is active from the Sapling activation height, so
         // received Ironwood notes are offered by input selection (which gates on NU6.3 activation).
@@ -2499,20 +2499,23 @@ pub(crate) mod tests {
             }
 
             let target_height = TargetHeight::from(received_height + 1);
-            let received = select_spendable_ironwood_notes(
-                st.wallet().conn(),
-                &network,
-                account.id(),
-                TargetValue::AtLeast(Zatoshis::const_from_u64(1)),
-                target_height,
-                ConfirmationsPolicy::MIN,
-                &[],
-                LockFilter::Policy(&LockedInputPolicy::Exclude),
-            )
-            .unwrap()
-            .into_iter()
-            .next()
-            .expect("the received Ironwood note is spendable");
+            let spendable_notes = |conn: &Connection| {
+                select_spendable_ironwood_notes(
+                    conn,
+                    &network,
+                    account.id(),
+                    TargetValue::AtLeast(Zatoshis::const_from_u64(1)),
+                    target_height,
+                    ConfirmationsPolicy::MIN,
+                    &[],
+                    LockFilter::Policy(&LockedInputPolicy::Exclude),
+                )
+                .unwrap()
+            };
+            let received = spendable_notes(st.wallet().conn())
+                .into_iter()
+                .next()
+                .expect("the received Ironwood note is spendable");
             let note = *received.note();
             assert_eq!(note.version(), orchard::note::NoteVersion::V3);
             let position = received.note_commitment_tree_position();
@@ -2583,16 +2586,10 @@ pub(crate) mod tests {
 
             decrypt_and_store_transaction(&network, st.wallet_mut(), &tx, None).unwrap();
 
-            let spends: i64 = st
-                .wallet()
-                .conn()
-                .query_row(
-                    "SELECT COUNT(*) FROM ironwood_received_note_spends",
-                    [],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            assert_eq!(spends, 1, "the wallet must record its note as spent");
+            assert!(
+                spendable_notes(st.wallet().conn()).is_empty(),
+                "the wallet must not offer the spent note again"
+            );
         }
 
         prop_compose! {
