@@ -763,6 +763,13 @@ pub(crate) mod tests {
         zip321::{Payment, TransactionRequest},
     };
 
+    #[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
+    use {
+        assert_matches::assert_matches,
+        zcash_client_backend::{data_api::error::Error, proposal::ProposalError},
+        zcash_primitives::transaction::TxVersion,
+    };
+
     #[test]
     fn send_single_step_proposed_transfer() {
         testing::pool::send_single_step_proposed_transfer::<OrchardPoolTester>()
@@ -1045,6 +1052,12 @@ pub(crate) mod tests {
     #[test]
     fn create_pczt_supports_ironwood_output() {
         testing::pool::create_pczt_supports_ironwood_output();
+    }
+
+    #[test]
+    #[cfg(all(feature = "pczt-tests", zcash_unstable = "nuzsa"))]
+    fn scan_full_block_counts_vzsa_actions() {
+        testing::pool::scan_full_block_counts_vzsa_actions();
     }
 
     #[test]
@@ -1456,6 +1469,93 @@ pub(crate) mod tests {
             st.get_total_balance(account_id) <= (note_value - payment_value - fee).unwrap(),
             "the account balance must decrease by the payment and fee"
         );
+    }
+
+    /// At NuZsa the wallet spends an Ironwood note in a transaction that is not vZSA, because it
+    /// does not build vZSA.
+    #[test]
+    #[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
+    fn spend_at_nu_zsa_does_not_build_vzsa() {
+        let activation = BlockHeight::from_u32(100_000);
+        let network = LocalNetwork {
+            nu6: Some(activation),
+            nu6_1: Some(activation),
+            nu6_2: Some(activation),
+            nu6_3: Some(activation),
+            nu_zsa: Some(activation),
+            ..TestBuilder::<(), ()>::DEFAULT_NETWORK
+        };
+
+        let mut st = TestBuilder::new()
+            .with_network(network)
+            .with_data_store_factory(TestDbFactory::default())
+            .with_block_cache(BlockCache::new())
+            .with_account_from_sapling_activation(BlockHash([0; 32]))
+            .build();
+
+        let account = st.test_account().cloned().unwrap();
+        let received = IronwoodFvk(OrchardPoolTester::test_account_fvk(&st));
+        let (h, _, _) = st.generate_next_block(
+            &received,
+            AddressType::DefaultExternal,
+            Zatoshis::const_from_u64(100_000),
+        );
+        st.scan_cached_blocks(h, 1);
+        for _ in 0..5 {
+            let (h, _) = st.generate_empty_block();
+            st.scan_cached_blocks(h, 1);
+        }
+
+        let to = OrchardPoolTester::sk_default_address(&OrchardPoolTester::sk(&[0xf5; 32]));
+        let request = TransactionRequest::new(vec![Payment::without_memo(
+            to.to_zcash_address(st.network()),
+            Zatoshis::const_from_u64(10_000),
+        )])
+        .unwrap();
+        let proposal = st
+            .propose_transfer(
+                account.id(),
+                &GreedyInputSelector::new(),
+                &single_output_change_strategy(
+                    StandardFeeRule::Zip317,
+                    None,
+                    ShieldedPool::Orchard,
+                ),
+                request,
+                ConfirmationsPolicy::MIN,
+            )
+            .unwrap();
+
+        // A proposal given vZSA directly is refused when building, instead of being built.
+        let vzsa_proposal = proposal
+            .clone()
+            .with_proposed_version(Some(TxVersion::VZsa));
+        assert_matches!(
+            st.create_proposed_transactions::<Infallible, _, Infallible, _>(
+                account.usk(),
+                OvkPolicy::Sender,
+                &vzsa_proposal,
+            ),
+            Err(Error::Proposal(ProposalError::UnsupportedTxVersion(
+                TxVersion::VZsa
+            )))
+        );
+
+        let created = st
+            .create_proposed_transactions::<Infallible, _, Infallible, _>(
+                account.usk(),
+                OvkPolicy::Sender,
+                &proposal,
+            )
+            .unwrap();
+
+        let tx = st
+            .wallet()
+            .get_transaction(created[0])
+            .unwrap()
+            .expect("The sent transaction was stored.");
+        assert!(!tx.version().supports_zsa());
+        assert!(tx.ironwood_bundle().is_some());
     }
 
     /// `decrypt_transaction` must decrypt a transaction's Ironwood bundle under the Ironwood

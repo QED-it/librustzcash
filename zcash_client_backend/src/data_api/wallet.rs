@@ -1958,6 +1958,14 @@ where
     }
 
     if let Some(version) = proposed_version {
+        // The proposal may carry vZSA from `Proposal::with_proposed_version` or a custom input
+        // selector, so the wallet refuses it here as well as when it proposes.
+        #[cfg(zcash_unstable = "nuzsa")]
+        if version.supports_zsa() {
+            return Err(Error::Proposal(ProposalError::UnsupportedTxVersion(
+                version,
+            )));
+        }
         builder.propose_version(version)?;
     }
 
@@ -3800,8 +3808,6 @@ where
     #[cfg(feature = "orchard")]
     let orchard_outputs = transaction
         .orchard_bundle()
-        // FIXME: Ironwood actions are not mapped to sent outputs, so the ZSA bundle of a vZSA
-        // transaction extracted from a PCZT records none. See the FIXME in `Pczt::extract_tx_data`.
         .map(|bundle| {
             assert_eq!(bundle.actions().len(), orchard_output_info.len());
             bundle

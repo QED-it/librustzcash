@@ -11,8 +11,6 @@ use ::sapling::{Note, PaymentAddress, builder::SaplingMetadata};
 use ::transparent::{
     address::TransparentAddress, builder::TransparentBuilder, bundle::TxOut, coinbase,
 };
-#[cfg(zcash_unstable = "nuzsa")]
-use orchard::builder::BuildError::BundleTypeNotSatisfiable;
 use orchard::note::AssetBase;
 use zcash_protocol::{
     PoolType,
@@ -136,6 +134,12 @@ pub enum Error<FE> {
     /// Issuance bundle already initialized.
     #[cfg(zcash_unstable = "nuzsa")]
     IssuanceBundleAlreadyInitialized,
+    /// A vZSA transaction cannot be built as a PCZT, because PCZT does not support ZSA.
+    #[cfg(zcash_unstable = "nuzsa")]
+    ZsaUnsupportedByPczt,
+    /// A ZSA operation was requested in a transaction that is not vZSA.
+    #[cfg(zcash_unstable = "nuzsa")]
+    ZsaRequiresVZsa,
     /// Anchors can be deferred to proving time only under a transaction version whose
     /// txid and sighash exclude shielded anchors (V6, NU6.3 onward); this version commits
     /// its signatures to the anchors, so they must be supplied at build time (use
@@ -204,6 +208,15 @@ impl<FE: fmt::Display> fmt::Display for Error<FE> {
             Error::IssuanceBundleAlreadyInitialized => {
                 write!(f, "Issuance bundle already initialized")
             }
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::ZsaUnsupportedByPczt => {
+                write!(f, "A vZSA transaction cannot be built as a PCZT")
+            }
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::ZsaRequiresVZsa => write!(
+                f,
+                "A ZSA operation requires a vZSA transaction, see `Builder::propose_version`"
+            ),
             Error::AnchorDeferralUnsupported(version) => write!(
                 f,
                 "Transaction version {version:?} commits its signatures to shielded anchors, so anchors cannot be deferred to proving time"
@@ -1207,7 +1220,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
         rng: impl RngCore + CryptoRng,
     ) -> Result<(), Error<FE>> {
         if !self.tx_version.supports_zsa() {
-            return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
+            return Err(Error::ZsaRequiresVZsa);
         }
 
         if self.issuance_builder.is_some() {
@@ -1240,7 +1253,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
         rng: impl RngCore + CryptoRng,
     ) -> Result<(), Error<FE>> {
         if !self.tx_version.supports_zsa() {
-            return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
+            return Err(Error::ZsaRequiresVZsa);
         }
 
         self.issuance_builder
@@ -1256,7 +1269,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     #[cfg(zcash_unstable = "nuzsa")]
     pub fn finalize_asset<FE>(&mut self, asset_desc_hash: &[u8; 32]) -> Result<(), Error<FE>> {
         if !self.tx_version.supports_zsa() {
-            return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
+            return Err(Error::ZsaRequiresVZsa);
         }
 
         self.issuance_builder
@@ -1274,7 +1287,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     #[cfg(zcash_unstable = "nuzsa")]
     pub fn add_burn<FE>(&mut self, value: u64, asset: AssetBase) -> Result<(), Error<FE>> {
         if !self.tx_version.supports_zsa() {
-            return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
+            return Err(Error::ZsaRequiresVZsa);
         }
 
         self.ironwood_builder
@@ -1443,7 +1456,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     ) -> Result<(), Error<FE>> {
         #[cfg(zcash_unstable = "nuzsa")]
         if !bool::from(asset.is_zatoshi()) && !self.tx_version.supports_zsa() {
-            return Err(Error::IronwoodBuild(BundleTypeNotSatisfiable));
+            return Err(Error::ZsaRequiresVZsa);
         }
         // Without the ZSA gate the Ironwood slot carries ZEC only.
         #[cfg(not(zcash_unstable = "nuzsa"))]
@@ -2107,12 +2120,20 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     /// Upon success, returns a struct containing the PCZT components, and the
     /// [`SaplingMetadata`] and [`orchard::builder::BundleMetadata`] generated during the
     /// build process.
+    ///
+    /// A vZSA transaction is refused, because PCZT does not support ZSA.
     pub fn build_for_pczt<R: RngCore + CryptoRng, FR: FeeRule>(
         self,
         mut rng: R,
         fee_rule: &FR,
         #[cfg(zcash_unstable = "nuzsa")] is_new_asset: impl Fn(&AssetBase) -> bool,
     ) -> Result<PcztResult<P>, Error<FR::Error>> {
+        // PCZT has no slot for the issuance bundle and cannot build the ZSA bundle.
+        #[cfg(zcash_unstable = "nuzsa")]
+        if self.tx_version.supports_zsa() {
+            return Err(Error::ZsaUnsupportedByPczt);
+        }
+
         let fee = self
             .get_fee(
                 fee_rule,
@@ -2376,6 +2397,7 @@ mod tests {
 
     #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     use {
+        super::DeferredPcztBuilder,
         crate::transaction::fees::zip317,
         nonempty::NonEmpty,
         orchard::{
@@ -2815,6 +2837,63 @@ mod tests {
         );
     }
 
+    /// At NuZsa the builders do not make vZSA by default, so vZSA is built only on request.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn builders_do_not_default_to_vzsa_at_nu_zsa() {
+        let mut builder = Builder::new(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: None,
+                ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        assert!(!builder.tx_version.supports_zsa());
+        // A ZSA operation then gets an error that names the cause.
+        assert_matches!(
+            builder.add_burn::<Infallible>(1, AssetBase::zatoshi()),
+            Err(Error::ZsaRequiresVZsa)
+        );
+
+        let deferred = DeferredPcztBuilder::new::<Infallible>(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BundlePadding::DEFAULT,
+            BundlePadding::DEFAULT,
+        )
+        .unwrap();
+        assert!(!deferred.tx_version.supports_zsa());
+    }
+
+    /// PCZT does not support ZSA, so a vZSA transaction is refused instead of losing its bundles.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn build_for_pczt_refuses_vzsa() {
+        let mut builder = Builder::new(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: None,
+                ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
+
+        assert_matches!(
+            builder.build_for_pczt(OsRng, &zip317::FeeRule::standard(), no_new_assets),
+            Err(Error::ZsaUnsupportedByPczt)
+        );
+    }
+
     /// The vZSA Ironwood slot carries the ZSA bundle, so a lower version proposed after an
     /// Ironwood output has been added must be refused rather than pair the two.
     #[test]
@@ -2831,6 +2910,9 @@ mod tests {
                 ironwood_padding: BundlePadding::DEFAULT,
             },
         );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
         let sk = orchard::keys::SpendingKey::from_bytes([7; 32]).unwrap();
         let recipient = orchard::keys::FullViewingKey::from(&sk)
             .address_at(0u32, orchard::keys::Scope::External);
@@ -4001,6 +4083,9 @@ mod tests {
                 ironwood_padding: BundlePadding::DEFAULT,
             },
         );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
 
         // Define two assets: one previously issued, one newly created
         let asset_1 = compute_asset_desc_hash(&NonEmpty::from_slice(b"This is Asset 1").unwrap());
@@ -4160,6 +4245,9 @@ mod tests {
                 ironwood_padding: BundlePadding::DEFAULT,
             },
         );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
 
         builder
             .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
@@ -4309,6 +4397,9 @@ mod tests {
                 ironwood_padding: BundlePadding::DEFAULT,
             },
         );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
 
         builder
             .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)

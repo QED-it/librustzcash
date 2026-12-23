@@ -249,8 +249,11 @@ impl TxVersion {
             BranchId::Nu6_3 => TxVersion::V6,
             #[cfg(zcash_unstable = "nu7")]
             BranchId::Nu7 => TxVersion::V6,
+            // vZSA is built only on request, so that code which does not know ZSA never builds it.
+            // Use the version of the upgrade before NuZsa here. Once the wallet and PCZT support
+            // vZSA, use `VZsa` and remove the test that compares the two versions.
             #[cfg(zcash_unstable = "nuzsa")]
-            BranchId::NuZsa => TxVersion::VZsa,
+            BranchId::NuZsa => TxVersion::V6,
         }
     }
 
