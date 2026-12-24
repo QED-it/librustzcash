@@ -1550,6 +1550,23 @@ fn vzsa_empty_digests_omit_sapling_and_orchard() {
     assert_eq!(tx.auth_commitment(), expected_auth);
 }
 
+/// Checks that neither `write` nor `freeze` accepts the transaction.
+#[cfg(all(test, zcash_unstable = "nuzsa"))]
+fn assert_refused(tx_data: TransactionData<Authorized>) {
+    let tx = Transaction {
+        txid: TxId::from_bytes([0; 32]),
+        data: tx_data,
+    };
+    assert_eq!(
+        tx.write(&mut Vec::new()).unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        tx.into_data().freeze().unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+}
+
 /// The vZSA format has no Sapling or Orchard slot, so neither `freeze` nor `write` accepts a vZSA
 /// transaction that holds such a bundle.
 #[cfg(zcash_unstable = "nuzsa")]
@@ -1557,20 +1574,6 @@ fn vzsa_empty_digests_omit_sapling_and_orchard() {
 fn vzsa_refuses_sapling_and_orchard_bundles() {
     fn empty_vzsa() -> TransactionData<Authorized> {
         TransactionData::from_parts_vzsa(BranchId::NuZsa, 0, 0u32.into(), None, None, None)
-    }
-    fn assert_refused(tx_data: TransactionData<Authorized>) {
-        let tx = Transaction {
-            txid: TxId::from_bytes([0; 32]),
-            data: tx_data,
-        };
-        assert_eq!(
-            tx.write(&mut Vec::new()).unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
-        );
-        assert_eq!(
-            tx.into_data().freeze().unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
-        );
     }
 
     let mut runner = TestRunner::default();
@@ -1599,31 +1602,29 @@ fn vzsa_refuses_sapling_and_orchard_bundles() {
     assert_refused(with_orchard);
 }
 
-/// Only the vZSA format has an issuance slot, so `freeze` refuses a V6 transaction that holds an
-/// issuance bundle, whose txid would not commit to it.
+/// Only the vZSA format has an issuance slot, so an issuance bundle is refused in any other
+/// version, whose txid would not commit to it.
 #[cfg(zcash_unstable = "nuzsa")]
 #[test]
-fn v6_refuses_an_issue_bundle() {
-    let mut runner = TestRunner::default();
-    let mut tx_data = TransactionData::<Authorized>::from_parts_v6(
-        BranchId::NuZsa,
-        0,
-        0u32.into(),
-        #[cfg(feature = "zip-233")]
-        Zatoshis::ZERO,
-        None,
-        None,
-        None,
-        None,
-    );
-    tx_data.issue_bundle = Some(
-        orchard::issuance::testing::arb_signed_issue_bundle(1)
-            .new_tree(&mut runner)
-            .unwrap()
-            .current(),
-    );
-    assert_eq!(
-        tx_data.freeze().unwrap_err().kind(),
-        io::ErrorKind::InvalidInput
-    );
+fn versions_before_vzsa_refuse_an_issue_bundle() {
+    let issue_bundle = orchard::issuance::testing::arb_signed_issue_bundle(1)
+        .new_tree(&mut TestRunner::default())
+        .unwrap()
+        .current();
+    for version in [TxVersion::V4, TxVersion::V5, TxVersion::V6] {
+        let mut tx_data = TransactionData::<Authorized>::from_parts(
+            version,
+            BranchId::NuZsa,
+            0,
+            0u32.into(),
+            #[cfg(feature = "zip-233")]
+            Zatoshis::ZERO,
+            None,
+            None,
+            None,
+            None,
+        );
+        tx_data.issue_bundle = Some(issue_bundle.clone());
+        assert_refused(tx_data);
+    }
 }
