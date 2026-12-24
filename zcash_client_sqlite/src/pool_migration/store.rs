@@ -33,6 +33,7 @@
 use std::borrow::{Borrow, BorrowMut};
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;
+use std::str::FromStr;
 
 use rusqlite::{Connection, OptionalExtension, named_params, params};
 
@@ -596,7 +597,7 @@ impl<C: Borrow<Connection>> Store<C> {
             ) = row?;
             Ok(crate::pool_migration::MigrationSummary {
                 id: crate::pool_migration::MigrationUuid::from_uuid(uuid),
-                status: MigrationStatus::try_from(status.as_str())
+                status: MigrationStatus::from_str(status.as_str())
                     .map_err(|_| Error::Corrupt("status"))?,
                 committed_height: committed_height.map(BlockHeight::from_u32),
                 total_input: Zatoshis::from_u64(total_input)?,
@@ -1069,7 +1070,7 @@ fn read_migration_row(
     let transactions = read_transactions(conn, t, migration_id)?;
 
     let status =
-        MigrationStatus::try_from(status.as_str()).map_err(|_| Error::Corrupt("status"))?;
+        MigrationStatus::from_str(status.as_str()).map_err(|_| Error::Corrupt("status"))?;
     Ok(MigrationState::from_parts(
         status,
         denominations,
@@ -1306,7 +1307,7 @@ fn read_transactions(
             .unsatisfiable_kind
             .as_deref()
             .map(|name| {
-                UnsatisfiableKind::try_from(name).map_err(|_| Error::Corrupt("unsatisfiable_kind"))
+                UnsatisfiableKind::from_str(name).map_err(|_| Error::Corrupt("unsatisfiable_kind"))
             })
             .transpose()?;
         // The engine holds the mark as a pair, so only a row carrying both halves or neither
