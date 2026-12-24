@@ -13,6 +13,9 @@ pub mod zip317;
 
 /// A trait that represents the ability to compute the fees that must be paid
 /// by a transaction having a specified set of inputs and outputs.
+// Clippy 1.101 ignores the `too_many_arguments` allow on `fee_required`, a method with
+// `#[cfg]` parameters, and requires the allow on the trait.
+#[allow(clippy::too_many_arguments)]
 pub trait FeeRule {
     type Error;
 
