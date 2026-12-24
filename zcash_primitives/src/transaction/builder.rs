@@ -1402,9 +1402,8 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
 
     /// Adds an Ironwood note to be spent in this bundle.
     ///
-    /// The note must use the plaintext version of the transaction's Ironwood slot:
-    /// [`orchard::note::NoteVersion::ZSA`] in a vZSA transaction, and
-    /// [`orchard::note::NoteVersion::V3`] otherwise.
+    /// The note must use [`orchard::note::NoteVersion::V3`], the Ironwood
+    /// note plaintext format.
     ///
     /// Returns an error if the given note has an unsupported version, or if
     /// the given Merkle path does not have the required Ironwood anchor for the
@@ -1415,19 +1414,12 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
         note: orchard::Note,
         merkle_path: orchard::tree::MerklePath,
     ) -> Result<(), Error<FE>> {
-        // In a vZSA transaction the Ironwood slot carries ZSA notes instead of Ironwood v3 ones.
-        let expected_version = if self.tx_version.supports_zsa() {
-            orchard::note::NoteVersion::ZSA
-        } else {
-            orchard::note::NoteVersion::V3
-        };
-
         let builder = self
             .ironwood_builder
             .as_mut()
             .ok_or(Error::IronwoodBuilderNotAvailable)?;
 
-        if note.version() != expected_version {
+        if note.version() != orchard::note::NoteVersion::V3 {
             return Err(Error::IronwoodSpendUnsupportedNoteVersion(note.version()));
         }
 
@@ -1435,6 +1427,42 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
             .add_spend(fvk, note, merkle_path)
             .map_err(Error::IronwoodSpend)?;
         Ok(())
+    }
+
+    /// Adds a ZSA note to be spent in the ZSA bundle of a vZSA transaction.
+    ///
+    /// The note must use [`orchard::note::NoteVersion::ZSA`]. An Ironwood note is spent with
+    /// [`Self::add_ironwood_spend`], in a vZSA transaction as well.
+    ///
+    /// Returns an error:
+    /// - [`Error::ZsaRequiresVZsa`] if the transaction is not vZSA;
+    /// - [`Error::IronwoodBuilderNotAvailable`] if the builder has no Ironwood anchor;
+    /// - [`Error::IronwoodSpendUnsupportedNoteVersion`] if the given note has another version;
+    /// - [`Error::IronwoodSpend`] if the given Merkle path does not have the required Ironwood
+    ///   anchor for the note.
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn add_ironwood_spend_zsa<FE>(
+        &mut self,
+        fvk: orchard::keys::FullViewingKey,
+        note: orchard::Note,
+        merkle_path: orchard::tree::MerklePath,
+    ) -> Result<(), Error<FE>> {
+        if !self.tx_version.supports_zsa() {
+            return Err(Error::ZsaRequiresVZsa);
+        }
+
+        let builder = self
+            .ironwood_builder
+            .as_mut()
+            .ok_or(Error::IronwoodBuilderNotAvailable)?;
+
+        if note.version() != orchard::note::NoteVersion::ZSA {
+            return Err(Error::IronwoodSpendUnsupportedNoteVersion(note.version()));
+        }
+
+        builder
+            .add_spend(fvk, note, merkle_path)
+            .map_err(Error::IronwoodSpend)
     }
 
     /// Adds an Ironwood recipient to the transaction.
@@ -2403,7 +2431,7 @@ mod tests {
         orchard::{
             bundle::BundleVersion,
             issuance::auth::{IssueAuthKey, IssueValidatingKey},
-            issuance::{IssueInfo, compute_asset_desc_hash},
+            issuance::{IssueInfo, compute_asset_desc_hash, verify_issue_bundle_actions},
             keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
             note::{AssetBase, AssetId, Note, NoteVersion, RandomSeed, Rho},
             note_encryption::{NoteEncryptionDomain, ZSAVersion},
@@ -4096,7 +4124,7 @@ mod tests {
 
         // Add spend and output for fees
         builder
-            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), note, merkle_path)
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), note, merkle_path)
             .unwrap();
         builder
             .add_ironwood_output::<zip317::FeeRule>(
@@ -4155,18 +4183,19 @@ mod tests {
     }
 
     /// A vZSA transaction can move a custom asset: the ZSA note is spent from and paid back into
-    /// the Ironwood slot, while a separate ZEC note covers the fee.
+    /// the Ironwood slot, while an Ironwood (V3) ZEC note covers the fee.
     #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
     #[test]
     fn transfer_custom_asset_in_vzsa() {
         use rand_core::RngCore;
 
         const ZEC_NOTE_VALUE: u64 = 10_000_000;
+        const ASSET_VALUE: u64 = 42;
+
         // Two Ironwood actions, which is also the ZIP 317 grace count, so the fee is the
         // marginal fee twice over.
-        const EXPECTED_FEE: u64 = 2 * 5_000;
-        const ZEC_OUTPUT_VALUE: u64 = ZEC_NOTE_VALUE - EXPECTED_FEE;
-        const ASSET_VALUE: u64 = 42;
+        let expected_fee = (zip317::MARGINAL_FEE * 2usize).unwrap();
+        let zec_output_value = (Zatoshis::const_from_u64(ZEC_NOTE_VALUE) - expected_fee).unwrap();
 
         let mut rng = OsRng;
         let network = nu_zsa_test_network();
@@ -4183,7 +4212,7 @@ mod tests {
 
         // The notes are built directly rather than through a setup bundle: an output-only bundle
         // cannot carry a custom asset, because padding it would need a split note to spend.
-        let mut make_note = |value: u64, asset: AssetBase, rho_seed: u8| -> Note {
+        let mut make_note = |value: u64, asset: AssetBase, rho_seed: u8, version| -> Note {
             let rho = Option::from(Rho::from_bytes(&[rho_seed; 32])).unwrap();
             let rseed = loop {
                 let mut bytes = [0u8; 32];
@@ -4198,12 +4227,12 @@ mod tests {
                 asset,
                 rho,
                 rseed,
-                NoteVersion::ZSA,
+                version,
             ))
             .unwrap()
         };
-        let zec_note = make_note(ZEC_NOTE_VALUE, AssetBase::zatoshi(), 1);
-        let asset_note = make_note(ASSET_VALUE, asset, 2);
+        let zec_note = make_note(ZEC_NOTE_VALUE, AssetBase::zatoshi(), 1, NoteVersion::V3);
+        let asset_note = make_note(ASSET_VALUE, asset, 2, NoteVersion::ZSA);
 
         // Both notes share one commitment tree, so their witnesses share an anchor.
         let (anchor, zec_path, asset_path) = {
@@ -4253,7 +4282,7 @@ mod tests {
             .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
             .unwrap();
         builder
-            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), asset_note, asset_path)
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), asset_note, asset_path)
             .unwrap();
         // The custom asset moves in full; the ZEC note pays for itself minus the fee.
         builder
@@ -4269,7 +4298,7 @@ mod tests {
             .add_ironwood_output::<zip317::FeeRule>(
                 Some(fvk.to_ovk(Scope::External)),
                 recipient,
-                Zatoshis::from_u64(ZEC_OUTPUT_VALUE).unwrap(),
+                zec_output_value,
                 #[cfg(zcash_unstable = "nuzsa")]
                 AssetBase::zatoshi(),
                 MemoBytes::empty(),
@@ -4289,8 +4318,12 @@ mod tests {
 
         assert_eq!(
             tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
-            Some(Zatoshis::const_from_u64(EXPECTED_FEE))
+            Some(expected_fee)
         );
+
+        let bundle = tx.ironwood_bundle().unwrap();
+        let vk = orchard::circuit::VerifyingKey::build(bundle.bundle_version().circuit_version());
+        bundle.verify_proof(&vk).unwrap();
 
         // The custom asset must survive into a decryptable output of the Ironwood slot.
         let ivk = fvk.to_ivk(Scope::External).prepare();
@@ -4312,6 +4345,169 @@ mod tests {
         assert!(carries_asset, "no Ironwood output carries the custom asset");
     }
 
+    /// `add_ironwood_spend` takes Ironwood (V3) notes and `add_ironwood_spend_zsa` takes ZSA notes,
+    /// and only in a vZSA transaction.
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    #[test]
+    fn ironwood_and_zsa_spends_take_their_own_note_versions() {
+        let new_builder = |tx_version| {
+            let mut builder = Builder::new(
+                nu_zsa_test_network(),
+                11u32.into(),
+                BuildConfig::Standard {
+                    sapling_anchor: None,
+                    orchard_anchor: None,
+                    ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                    orchard_padding: BundlePadding::DEFAULT,
+                    ironwood_padding: BundlePadding::DEFAULT,
+                },
+            );
+            builder.propose_version::<Infallible>(tx_version).unwrap();
+            builder
+        };
+        let (fvk, v3_note, v3_path) = ironwood_note_with_version(NoteVersion::V3);
+        let (_, zsa_note, zsa_path) = ironwood_note_with_version(NoteVersion::ZSA);
+
+        assert_matches!(
+            new_builder(TxVersion::VZsa).add_ironwood_spend::<Infallible>(
+                fvk.clone(),
+                zsa_note,
+                zsa_path.clone()
+            ),
+            Err(Error::IronwoodSpendUnsupportedNoteVersion(NoteVersion::ZSA))
+        );
+        assert_matches!(
+            new_builder(TxVersion::VZsa).add_ironwood_spend_zsa::<Infallible>(
+                fvk.clone(),
+                v3_note,
+                v3_path
+            ),
+            Err(Error::IronwoodSpendUnsupportedNoteVersion(NoteVersion::V3))
+        );
+        assert_matches!(
+            new_builder(TxVersion::V6)
+                .add_ironwood_spend_zsa::<Infallible>(fvk, zsa_note, zsa_path),
+            Err(Error::ZsaRequiresVZsa)
+        );
+    }
+
+    /// A vZSA transaction can spend an Ironwood (V3) ZEC note, which is how ZEC reaches vZSA from a
+    /// V6 transaction, and the spend can fund an issuance.
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    #[test]
+    fn spend_v3_note_in_vzsa() {
+        const NOTE_VALUE: u64 = 10_000_000;
+        // Two Ironwood actions, two issued notes (the reference note and the issued one) and
+        // the creation of one asset.
+        let expected_fee = (zip317::MARGINAL_FEE * (2 + 2 + zip317::CREATION_COST)).unwrap();
+
+        let network = nu_zsa_test_network();
+        let tx_height = network.activation_height(NetworkUpgrade::NuZsa).unwrap();
+
+        let sk = SpendingKey::from_zip32_seed(&[9u8; 32], 1, AccountId::ZERO).unwrap();
+        let fvk = FullViewingKey::from(&sk);
+        let recipient = fvk.address_at(0u32, Scope::External);
+        let isk = IssueAuthKey::from_zip32_seed(&[9u8; 32], 1, 0).unwrap();
+
+        let rho = Rho::from_bytes(&[3; 32]).unwrap();
+        let rseed = (0u8..=255)
+            .find_map(|b| RandomSeed::from_bytes([b; 32], &rho).into_option())
+            .expect("at least one test rseed is valid");
+        let note = Note::from_parts(
+            recipient,
+            NoteValue::from_raw(NOTE_VALUE),
+            AssetBase::zatoshi(),
+            rho,
+            rseed,
+            NoteVersion::V3,
+        )
+        .unwrap();
+
+        let (anchor, merkle_path) = {
+            let leaf = MerkleHashOrchard::from_cmx(&note.commitment().into());
+            let mut tree = ShardTree::<_, 32, 16>::new(
+                MemoryShardStore::<MerkleHashOrchard, u32>::empty(),
+                100,
+            );
+            tree.append(leaf, incrementalmerkletree::Retention::Marked)
+                .unwrap();
+            tree.checkpoint(9_999_999).unwrap();
+            let path = tree
+                .witness_at_checkpoint_depth(0.into(), 0)
+                .unwrap()
+                .unwrap();
+            (path.root(leaf).into(), path.into())
+        };
+
+        let mut builder = Builder::new(
+            network,
+            tx_height,
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: None,
+                ironwood_anchor: Some(anchor),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
+
+        builder
+            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), note, merkle_path)
+            .unwrap();
+        builder
+            .add_ironwood_output::<zip317::FeeRule>(
+                Some(fvk.to_ovk(Scope::External)),
+                recipient,
+                (Zatoshis::const_from_u64(NOTE_VALUE) - expected_fee).unwrap(),
+                AssetBase::zatoshi(),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        builder
+            .init_issuance_bundle::<zip317::FeeRule>(
+                isk,
+                compute_asset_desc_hash(&NonEmpty::from_slice(b"Funded by a V3 note").unwrap()),
+                Some(IssueInfo {
+                    recipient,
+                    value: NoteValue::from_raw(1),
+                }),
+                true,
+                OsRng,
+            )
+            .unwrap();
+
+        let build_result = builder
+            .mock_build(
+                &TransparentSigningSet::new(),
+                &[],
+                &[SpendAuthorizingKey::from(&sk)],
+                |_| true,
+                OsRng,
+            )
+            .unwrap();
+        let tx = build_result.transaction();
+
+        let bundle = tx.ironwood_bundle().unwrap();
+        let vk = orchard::circuit::VerifyingKey::build(bundle.bundle_version().circuit_version());
+        bundle.verify_proof(&vk).unwrap();
+        assert!(
+            bundle
+                .actions()
+                .iter()
+                .any(|action| *action.nullifier() == note.nullifier(&fvk))
+        );
+        assert_eq!(
+            tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
+            Some(expected_fee)
+        );
+        // The issued notes take their rho from the first nullifier of the ZSA bundle.
+        let first_nullifier = bundle.actions().first().nullifier();
+        verify_issue_bundle_actions(tx.issue_bundle().unwrap(), |_| None, first_nullifier).unwrap();
+    }
+
     /// Burning is a ZSA feature, so it must reach the Ironwood slot: the burned asset is spent
     /// from that slot and recorded in the bundle's burn list, while a ZEC note covers the fee.
     #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
@@ -4320,10 +4516,11 @@ mod tests {
         use rand_core::RngCore;
 
         const ZEC_NOTE_VALUE: u64 = 10_000_000;
-        // Two Ironwood actions, which is also the ZIP 317 grace count.
-        const EXPECTED_FEE: u64 = 2 * 5_000;
-        const ZEC_OUTPUT_VALUE: u64 = ZEC_NOTE_VALUE - EXPECTED_FEE;
         const BURN_VALUE: u64 = 7;
+
+        // Two Ironwood actions, which is also the ZIP 317 grace count.
+        let expected_fee = (zip317::MARGINAL_FEE * 2usize).unwrap();
+        let zec_output_value = (Zatoshis::const_from_u64(ZEC_NOTE_VALUE) - expected_fee).unwrap();
 
         let mut rng = OsRng;
         let network = nu_zsa_test_network();
@@ -4402,16 +4599,16 @@ mod tests {
             .unwrap();
 
         builder
-            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
             .unwrap();
         builder
-            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), asset_note, asset_path)
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), asset_note, asset_path)
             .unwrap();
         builder
             .add_ironwood_output::<zip317::FeeRule>(
                 Some(fvk.to_ovk(Scope::External)),
                 recipient,
-                Zatoshis::from_u64(ZEC_OUTPUT_VALUE).unwrap(),
+                zec_output_value,
                 AssetBase::zatoshi(),
                 MemoBytes::empty(),
             )
@@ -4434,7 +4631,7 @@ mod tests {
 
         assert_eq!(
             tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
-            Some(Zatoshis::const_from_u64(EXPECTED_FEE))
+            Some(expected_fee)
         );
         assert!(
             tx.ironwood_bundle()
