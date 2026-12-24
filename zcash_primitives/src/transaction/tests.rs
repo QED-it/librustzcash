@@ -839,6 +839,13 @@ fn check_roundtrip(tx: Transaction) -> Result<(), TestCaseError> {
                 .map(|b| (*b.value_balance(), b.actions().len()))
         );
         prop_assert_eq!(tx.issue_bundle.as_ref(), txo.issue_bundle.as_ref());
+        // The digests cover the parts of the bundles that are not compared above.
+        // TODO: Upstream `main` already compares these digests here for all versions. Remove this
+        // check when an upstream sync brings that code, because it will be a duplicate.
+        if tx.version.supports_zsa() {
+            prop_assert_eq!(tx.txid(), txo.txid());
+            prop_assert_eq!(tx.auth_commitment(), txo.auth_commitment());
+        }
     }
     #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
     if tx.version.has_zip233() {
