@@ -1611,6 +1611,8 @@ fn versions_before_vzsa_refuse_an_issue_bundle() {
         .new_tree(&mut TestRunner::default())
         .unwrap()
         .current();
+    // TODO: If upstream adds other versions without ZSA support (V7, for example), consider adding
+    // them to this list.
     for version in [TxVersion::V4, TxVersion::V5, TxVersion::V6] {
         let mut tx_data = TransactionData::<Authorized>::from_parts(
             version,
