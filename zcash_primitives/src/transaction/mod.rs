@@ -1214,6 +1214,8 @@ impl Transaction {
     }
 
     pub fn write<W: Write>(&self, writer: W) -> io::Result<()> {
+        #[cfg(zcash_unstable = "nuzsa")]
+        self.check_issue_slot()?;
         match self.version {
             TxVersion::Sprout(_) | TxVersion::V3 | TxVersion::V4 => self.write_v4(writer),
             TxVersion::V5 => self.write_v5(writer),
