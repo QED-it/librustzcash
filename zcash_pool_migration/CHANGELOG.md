@@ -7,6 +7,12 @@ and this library adheres to Rust's notion of
 
 ## [Unreleased]
 
+### Changed
+- `zcash_pool_migration::engine::MigrationStatus` and
+  `zcash_pool_migration::satisfiability::UnsatisfiableKind` implement `FromStr` instead of
+  `TryFrom<&str>`. Replace `try_from(s)` with `from_str(s)` or `s.parse()`; the error types
+  are unchanged.
+
 ## [0.1.0] - 2026-08-18
 
 Initial release.
