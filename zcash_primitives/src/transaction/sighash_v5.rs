@@ -144,10 +144,6 @@ pub fn v5_signature_hash<
         txid_parts.transparent_digests.is_some()
     );
 
-    // An issuance bundle exists only in vZSA transactions.
-    #[cfg(zcash_unstable = "nuzsa")]
-    assert!(txid_parts.issue_digest.is_none());
-
     to_hash(
         tx.version,
         tx.consensus_branch_id,

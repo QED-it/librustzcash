@@ -831,8 +831,21 @@ fn check_roundtrip(tx: Transaction) -> Result<(), TestCaseError> {
     );
 
     #[cfg(zcash_unstable = "nuzsa")]
-    if tx.issue_bundle.is_some() {
+    {
+        prop_assert_eq!(
+            tx.ironwood_bundle()
+                .map(|b| (*b.value_balance(), b.actions().len())),
+            txo.ironwood_bundle()
+                .map(|b| (*b.value_balance(), b.actions().len()))
+        );
         prop_assert_eq!(tx.issue_bundle.as_ref(), txo.issue_bundle.as_ref());
+        // The digests cover the parts of the bundles that are not compared above.
+        // TODO: Upstream `main` already compares these digests here for all versions. Remove this
+        // check when an upstream sync brings that code, because it will be a duplicate.
+        if tx.version.supports_zsa() {
+            prop_assert_eq!(tx.txid(), txo.txid());
+            prop_assert_eq!(tx.auth_commitment(), txo.auth_commitment());
+        }
     }
     #[cfg(all(zcash_unstable = "nu7", feature = "zip-233"))]
     if tx.version.has_zip233() {
@@ -1332,9 +1345,26 @@ fn zsa_tx_format_and_digests() {
     }
 }
 
+/// The shielded sighash of a vZSA transaction that has no transparent bundle.
+#[cfg(all(test, feature = "circuits", zcash_unstable = "nuzsa"))]
+pub(super) fn vzsa_shielded_sighash(tx: &Transaction) -> [u8; 32] {
+    assert!(tx.transparent_bundle().is_none());
+    let tx_data = TransactionData::<TestUnauthorized>::from_parts_vzsa(
+        tx.consensus_branch_id(),
+        tx.lock_time(),
+        tx.expiry_height(),
+        None,
+        tx.ironwood_bundle().cloned(),
+        tx.issue_bundle().cloned(),
+    );
+    let txid_parts = tx_data.digest(TxIdDigester);
+    let sighash = vzsa_signature_hash(&tx_data, &SignableInput::Shielded, &txid_parts);
+    sighash.as_bytes().try_into().unwrap()
+}
+
 /// The record of an Asset issued, and not finalized, in an earlier transaction.
 #[cfg(all(test, zcash_unstable = "nuzsa"))]
-fn issued_earlier(asset: AssetBase) -> AssetRecord {
+pub(super) fn issued_earlier(asset: AssetBase) -> AssetRecord {
     // Only the reference note's value, recipient and asset are fixed; rho and rseed are arbitrary.
     let rho = Rho::from_bytes(&Default::default()).unwrap();
     let rseed = RandomSeed::from_bytes(Default::default(), &rho).unwrap();
@@ -1520,6 +1550,23 @@ fn vzsa_empty_digests_omit_sapling_and_orchard() {
     assert_eq!(tx.auth_commitment(), expected_auth);
 }
 
+/// Checks that neither `write` nor `freeze` accepts the transaction.
+#[cfg(all(test, zcash_unstable = "nuzsa"))]
+fn assert_refused(tx_data: TransactionData<Authorized>) {
+    let tx = Transaction {
+        txid: TxId::from_bytes([0; 32]),
+        data: tx_data,
+    };
+    assert_eq!(
+        tx.write(&mut Vec::new()).unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+    assert_eq!(
+        tx.into_data().freeze().unwrap_err().kind(),
+        io::ErrorKind::InvalidInput
+    );
+}
+
 /// The vZSA format has no Sapling or Orchard slot, so neither `freeze` nor `write` accepts a vZSA
 /// transaction that holds such a bundle.
 #[cfg(zcash_unstable = "nuzsa")]
@@ -1527,20 +1574,6 @@ fn vzsa_empty_digests_omit_sapling_and_orchard() {
 fn vzsa_refuses_sapling_and_orchard_bundles() {
     fn empty_vzsa() -> TransactionData<Authorized> {
         TransactionData::from_parts_vzsa(BranchId::NuZsa, 0, 0u32.into(), None, None, None)
-    }
-    fn assert_refused(tx_data: TransactionData<Authorized>) {
-        let tx = Transaction {
-            txid: TxId::from_bytes([0; 32]),
-            data: tx_data,
-        };
-        assert_eq!(
-            tx.write(&mut Vec::new()).unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
-        );
-        assert_eq!(
-            tx.into_data().freeze().unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
-        );
     }
 
     let mut runner = TestRunner::default();
@@ -1567,4 +1600,33 @@ fn vzsa_refuses_sapling_and_orchard_bundles() {
     let mut with_orchard = empty_vzsa();
     with_orchard.orchard_bundle = Some(orchard_bundle);
     assert_refused(with_orchard);
+}
+
+/// Only the vZSA format has an issuance slot, so an issuance bundle is refused in any other
+/// version, whose txid would not commit to it.
+#[cfg(zcash_unstable = "nuzsa")]
+#[test]
+fn versions_before_vzsa_refuse_an_issue_bundle() {
+    let issue_bundle = orchard::issuance::testing::arb_signed_issue_bundle(1)
+        .new_tree(&mut TestRunner::default())
+        .unwrap()
+        .current();
+    // TODO: If upstream adds other versions without ZSA support (V7, for example), consider adding
+    // them to this list.
+    for version in [TxVersion::V4, TxVersion::V5, TxVersion::V6] {
+        let mut tx_data = TransactionData::<Authorized>::from_parts(
+            version,
+            BranchId::NuZsa,
+            0,
+            0u32.into(),
+            #[cfg(feature = "zip-233")]
+            Zatoshis::ZERO,
+            None,
+            None,
+            None,
+            None,
+        );
+        tx_data.issue_bundle = Some(issue_bundle.clone());
+        assert_refused(tx_data);
+    }
 }
