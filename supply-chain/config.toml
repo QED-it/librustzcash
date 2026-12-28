@@ -160,7 +160,7 @@ version = "0.4.11"
 criteria = "safe-to-deploy"
 
 [[exemptions.async-trait]]
-version = "0.1.92"
+version = "0.1.81"
 criteria = "safe-to-deploy"
 
 [[exemptions.async_executors]]
@@ -1282,10 +1282,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.syn]]
 version = "2.0.118"
-criteria = "safe-to-deploy"
-
-[[exemptions.syn]]
-version = "3.0.6"
 criteria = "safe-to-deploy"
 
 [[exemptions.sync_wrapper]]
