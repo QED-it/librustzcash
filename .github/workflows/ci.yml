@@ -516,7 +516,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
         id: toolchain
         with:
-          toolchain: stable
+          # TODO: Update with each upstream sync. This is the latest stable Rust at the time of our
+          # upstream base, `zcash_primitives` 0.30.1.
+          toolchain: 1.97.1
           components: clippy
       - run: rustup override set "${TOOLCHAIN}"
         shell: sh
@@ -602,7 +604,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
         id: toolchain
         with:
-          toolchain: stable
+          # TODO: Update with each upstream sync. This is the latest stable Rust at the time of our
+          # upstream base, `zcash_primitives` 0.30.1.
+          toolchain: 1.97.1
           components: clippy
       - run: rustup override set "${TOOLCHAIN}"
         shell: sh
