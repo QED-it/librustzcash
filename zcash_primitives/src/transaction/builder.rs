@@ -1214,9 +1214,14 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     /// reference note that [ZIP 227] requires for a new asset, and the fee then includes the
     /// asset's creation cost.
     ///
+    /// ZIP 227 also requires an Action Group in a transaction that issues assets. A non-coinbase
+    /// transaction therefore gets one, made of dummy actions if nothing else uses the Ironwood
+    /// slot. A coinbase transaction needs an Ironwood output for that.
+    ///
     /// Returns an error:
     /// - [`Error::ZsaRequiresVZsa`] if the transaction is not vZSA;
     /// - [`Error::IssuanceBundleAlreadyInitialized`] if the builder already has an issuance bundle;
+    /// - [`Error::IronwoodBuilderNotAvailable`] if the builder has no Ironwood anchor;
     /// - [`Error::IssuanceBundle`] if `first_issuance` is `true` and `issue_info` is `None`.
     ///
     /// [ZIP 227]: https://zips.z.cash/zip-0227
@@ -1237,6 +1242,10 @@ impl<P: consensus::Parameters> Builder<P, ()> {
             return Err(Error::IssuanceBundleAlreadyInitialized);
         }
 
+        if self.ironwood_builder.is_none() {
+            return Err(Error::IronwoodBuilderNotAvailable);
+        }
+
         let (bundle, _) = IssueBundle::new(
             IssueValidatingKey::<ZSASchnorr>::from(&ik),
             asset_desc_hash,
@@ -1248,6 +1257,20 @@ impl<P: consensus::Parameters> Builder<P, ()> {
 
         self.issuance_builder = Some(bundle);
         self.issuance_isk = Some(ik);
+
+        // The builder's bundle type is fixed when it is created, so an unused builder is replaced
+        // by one that builds a bundle in any case. A builder in use already does.
+        if let BuildConfig::Standard {
+            ironwood_padding, ..
+        } = &mut self.build_config
+        {
+            ironwood_padding.bundle_required = true;
+        }
+        if !self.ironwood_in_use() {
+            self.ironwood_builder = self
+                .build_config
+                .ironwood_builder(ironwood_bundle_version(self.tx_version));
+        }
 
         Ok(())
     }
@@ -3959,6 +3982,103 @@ mod tests {
                     .unwrap(),
                 Some(Zatoshis::const_from_u64(15_000))
             );
+        }
+    }
+
+    /// An issuance that only transparent inputs pay for still gets the Action Group that ZIP 227
+    /// requires, and the fee counts its dummy actions.
+    #[cfg(all(
+        feature = "circuits",
+        feature = "transparent-inputs",
+        zcash_unstable = "nuzsa"
+    ))]
+    #[test]
+    fn issuance_without_other_ironwood_use_has_an_action_group() {
+        const TRANSPARENT_INPUTS: usize = 1;
+        // The reference note and the note for the recipient.
+        const ISSUE_NOTES: usize = 2;
+
+        let network = nu_zsa_test_network();
+        let tx_height = network.activation_height(NetworkUpgrade::NuZsa).unwrap();
+        let sk = SpendingKey::from_zip32_seed(&[1u8; 32], 1, AccountId::ZERO).unwrap();
+        let recipient = FullViewingKey::from(&sk).address_at(0u32, Scope::External);
+
+        let issue = |ironwood_anchor, ironwood_padding| {
+            let mut builder = Builder::new(
+                network,
+                tx_height,
+                BuildConfig::Standard {
+                    sapling_anchor: None,
+                    orchard_anchor: None,
+                    ironwood_anchor,
+                    orchard_padding: BundlePadding::DEFAULT,
+                    ironwood_padding,
+                },
+            );
+            builder
+                .propose_version::<Infallible>(TxVersion::VZsa)
+                .unwrap();
+            builder
+                .init_issuance_bundle::<Infallible>(
+                    IssueAuthKey::from_zip32_seed(&[1u8; 32], 1, 0).unwrap(),
+                    compute_asset_desc_hash(&NonEmpty::from_slice(b"Asset").unwrap()),
+                    Some(IssueInfo {
+                        recipient,
+                        value: NoteValue::from_raw(1),
+                    }),
+                    true,
+                    OsRng,
+                )
+                .map(|()| builder)
+        };
+
+        // The Action Group needs an anchor.
+        assert_matches!(
+            issue(None, BundlePadding::DEFAULT).err(),
+            Some(Error::IronwoodBuilderNotAvailable)
+        );
+
+        for (padding, actions) in [(BundlePadding::DEFAULT, 2), (BundlePadding::UNPADDED, 1)] {
+            let mut builder = issue(Some(orchard::Anchor::empty_tree()), padding).unwrap();
+
+            let logical_actions =
+                TRANSPARENT_INPUTS + actions + ISSUE_NOTES + zip317::CREATION_COST;
+            let fee = (zip317::MARGINAL_FEE * logical_actions).unwrap();
+
+            let mut transparent_signing_set = TransparentSigningSet::new();
+            let tsk = AccountPrivKey::from_seed(&network, &[0u8; 32], AccountId::ZERO).unwrap();
+            let pubkey = transparent_signing_set.add_key(
+                tsk.derive_external_secret_key(NonHardenedChildIndex::ZERO)
+                    .unwrap(),
+            );
+            let address = tsk
+                .to_account_pubkey()
+                .derive_external_ivk()
+                .unwrap()
+                .derive_address(NonHardenedChildIndex::ZERO)
+                .unwrap();
+            builder
+                .add_transparent_p2pkh_input(
+                    pubkey,
+                    OutPoint::fake(),
+                    TxOut::new(fee, address.script().into()),
+                )
+                .unwrap();
+
+            assert_eq!(builder.get_fee(&zip317::FeeRule::standard()).unwrap(), fee);
+            let build_result = builder
+                .mock_build(&transparent_signing_set, &[], &[], OsRng)
+                .unwrap();
+            let tx = build_result.transaction();
+
+            let bundle = tx.ironwood_bundle().unwrap();
+            assert_eq!(bundle.actions().len(), actions);
+            verify_issue_bundle_actions(
+                tx.issue_bundle().unwrap(),
+                |_| None,
+                bundle.actions().first().nullifier(),
+            )
+            .unwrap();
         }
     }
 
