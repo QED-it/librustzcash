@@ -2420,14 +2420,7 @@ pub(crate) mod tests {
                 )
                 .unwrap();
             let tx = builder
-                .mock_build(
-                    &TransparentSigningSet::new(),
-                    &[],
-                    &[orchard_sak],
-                    #[cfg(zcash_unstable = "nuzsa")]
-                    |_| false,
-                    OsRng,
-                )
+                .mock_build(&TransparentSigningSet::new(), &[], &[orchard_sak], OsRng)
                 .unwrap()
                 .transaction()
                 .clone();
@@ -2576,7 +2569,6 @@ pub(crate) mod tests {
                     &TransparentSigningSet::new(),
                     &[],
                     &[SpendAuthorizingKey::from(usk.orchard())],
-                    |_| false,
                     OsRng,
                 )
                 .unwrap()

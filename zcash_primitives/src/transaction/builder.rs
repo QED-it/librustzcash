@@ -55,7 +55,6 @@ use orchard::{
     Address, issuance,
     issuance::auth::{IssueAuthKey, IssueValidatingKey, ZSASchnorr},
     issuance::{IssueBundle, IssueInfo},
-    note::AssetId,
 };
 
 use super::components::sapling::zip212_enforcement;
@@ -1210,6 +1209,17 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     }
 
     /// Creates IssuanceBundle and adds an Issuance action to the transaction.
+    ///
+    /// `first_issuance` must be `true` exactly when the asset has never been issued. It adds the
+    /// reference note that [ZIP 227] requires for a new asset, and the fee then includes the
+    /// asset's creation cost.
+    ///
+    /// Returns an error:
+    /// - [`Error::ZsaRequiresVZsa`] if the transaction is not vZSA;
+    /// - [`Error::IssuanceBundleAlreadyInitialized`] if the builder already has an issuance bundle;
+    /// - [`Error::IssuanceBundle`] if `first_issuance` is `true` and `issue_info` is `None`.
+    ///
+    /// [ZIP 227]: https://zips.z.cash/zip-0227
     #[cfg(zcash_unstable = "nuzsa")]
     pub fn init_issuance_bundle<FE>(
         &mut self,
@@ -1243,6 +1253,15 @@ impl<P: consensus::Parameters> Builder<P, ()> {
     }
 
     /// Adds an Issuance action to the transaction.
+    ///
+    /// `first_issuance` has the same meaning as in [`Self::init_issuance_bundle`].
+    ///
+    /// Returns an error:
+    /// - [`Error::ZsaRequiresVZsa`] if the transaction is not vZSA;
+    /// - [`Error::IssuanceBuilderNotAvailable`] if [`Self::init_issuance_bundle`] has not been
+    ///   called;
+    /// - [`Error::IssuanceBundle`] if `first_issuance` is `true` and the transaction already has an
+    ///   action for the asset.
     #[cfg(zcash_unstable = "nuzsa")]
     pub fn add_recipient<FE>(
         &mut self,
@@ -1625,11 +1644,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     ///
     /// This fee is a function of the spends and outputs that have been added to the builder,
     /// pursuant to the specified [`FeeRule`].
-    pub fn get_fee<FR: FeeRule>(
-        &self,
-        fee_rule: &FR,
-        #[cfg(zcash_unstable = "nuzsa")] is_new_asset: impl Fn(&AssetBase) -> bool,
-    ) -> Result<Zatoshis, FeeError<FR::Error>> {
+    pub fn get_fee<FR: FeeRule>(&self, fee_rule: &FR) -> Result<Zatoshis, FeeError<FR::Error>> {
         #[cfg(feature = "transparent-inputs")]
         let transparent_inputs = self.transparent_builder.inputs();
 
@@ -1685,15 +1700,12 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
                 ironwood_actions,
                 #[cfg(zcash_unstable = "nuzsa")]
                 self.issuance_builder.as_ref().map_or(0, |bundle| {
+                    // The builder has one action per asset, and puts a reference note first in
+                    // the actions that create their asset.
                     bundle
                         .actions()
                         .iter()
-                        .filter(|&action| {
-                            is_new_asset(&AssetBase::custom(&AssetId::new_v0(
-                                bundle.ik(),
-                                action.asset_desc_hash(),
-                            )))
-                        })
+                        .filter(|action| action.get_reference_note().is_some())
                         .count()
                 }),
                 #[cfg(zcash_unstable = "nuzsa")]
@@ -1797,7 +1809,6 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
         spend_prover: &SP,
         output_prover: &OP,
         fee_rule: &FR,
-        #[cfg(zcash_unstable = "nuzsa")] is_new_asset: impl Fn(&AssetBase) -> bool,
     ) -> Result<BuildResult, Error<FR::Error>> {
         match &self.build_config {
             BuildConfig::Coinbase { miner_data } => {
@@ -1820,13 +1831,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
                 )
             }
             BuildConfig::Standard { .. } => {
-                let fee = self
-                    .get_fee(
-                        fee_rule,
-                        #[cfg(zcash_unstable = "nuzsa")]
-                        is_new_asset,
-                    )
-                    .map_err(Error::Fee)?;
+                let fee = self.get_fee(fee_rule).map_err(Error::Fee)?;
                 self.build_internal::<Unauthorized, _, _, _, _>(
                     |b| Ok(b.build()),
                     |b, unauthed_tx, txid_parts| {
@@ -2154,7 +2159,6 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
         self,
         mut rng: R,
         fee_rule: &FR,
-        #[cfg(zcash_unstable = "nuzsa")] is_new_asset: impl Fn(&AssetBase) -> bool,
     ) -> Result<PcztResult<P>, Error<FR::Error>> {
         // PCZT has no slot for the issuance bundle and cannot build the ZSA bundle.
         #[cfg(zcash_unstable = "nuzsa")]
@@ -2162,13 +2166,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
             return Err(Error::ZsaUnsupportedByPczt);
         }
 
-        let fee = self
-            .get_fee(
-                fee_rule,
-                #[cfg(zcash_unstable = "nuzsa")]
-                is_new_asset,
-            )
-            .map_err(Error::Fee)?;
+        let fee = self.get_fee(fee_rule).map_err(Error::Fee)?;
         self.check_version_compatibility::<FR::Error>(self.tx_version)?;
         self.check_coinbase_expiry_height::<FR::Error>()?;
 
@@ -2342,7 +2340,6 @@ mod testing {
             transparent_signing_set: &TransparentSigningSet,
             sapling_extsks: &[sapling::zip32::ExtendedSpendingKey],
             orchard_saks: &[orchard::keys::SpendAuthorizingKey],
-            #[cfg(zcash_unstable = "nuzsa")] is_new_asset: impl Fn(&orchard::note::AssetBase) -> bool,
             rng: R,
         ) -> Result<BuildResult, Error<zip317::FeeError>> {
             struct FakeCryptoRng<R: RngCore>(R);
@@ -2374,8 +2371,6 @@ mod testing {
                 &MockOutputProver,
                 #[allow(deprecated)]
                 &zip317::FeeRule::standard(),
-                #[cfg(zcash_unstable = "nuzsa")]
-                is_new_asset,
             )
         }
     }
@@ -2448,12 +2443,6 @@ mod tests {
         zcash_note_encryption::try_note_decryption,
         zcash_protocol::{PoolType, memo::Memo},
     };
-
-    /// This is a helper function for testing that indicates no assets are newly created.
-    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
-    fn no_new_assets(_: &orchard::note::AssetBase) -> bool {
-        false
-    }
 
     // The Ironwood tests below reference `TxVersion`/`BranchId` directly; without the
     // `transparent-inputs` feature these are not otherwise in scope.
@@ -2695,8 +2684,6 @@ mod tests {
             .build_for_pczt(
                 OsRng,
                 &crate::transaction::fees::zip317::FeeRule::standard(),
-                #[cfg(zcash_unstable = "nuzsa")]
-                |_| false,
             )
             .unwrap();
         assert_eq!(res.pczt_parts.version, TxVersion::V6);
@@ -2739,8 +2726,6 @@ mod tests {
             builder.build_for_pczt(
                 OsRng,
                 &crate::transaction::fees::zip317::FeeRule::standard(),
-                #[cfg(zcash_unstable = "nuzsa")]
-                |_| false,
             ),
             Err(Error::InsufficientFunds(_))
         );
@@ -2783,8 +2768,6 @@ mod tests {
             builder.build_for_pczt(
                 OsRng,
                 &crate::transaction::fees::zip317::FeeRule::standard(),
-                #[cfg(zcash_unstable = "nuzsa")]
-                |_| false,
             ),
             Err(Error::TargetIncompatible(
                 BranchId::Nu6_3,
@@ -2923,7 +2906,7 @@ mod tests {
             .unwrap();
 
         assert_matches!(
-            builder.build_for_pczt(OsRng, &zip317::FeeRule::standard(), no_new_assets),
+            builder.build_for_pczt(OsRng, &zip317::FeeRule::standard()),
             Err(Error::ZsaUnsupportedByPczt)
         );
     }
@@ -3393,8 +3376,6 @@ mod tests {
             .build_for_pczt(
                 OsRng,
                 &crate::transaction::fees::zip317::FeeRule::standard(),
-                #[cfg(zcash_unstable = "nuzsa")]
-                no_new_assets,
             )
             .unwrap();
         assert_eq!(
@@ -3510,14 +3491,7 @@ mod tests {
             .unwrap();
 
         let res = builder
-            .mock_build(
-                &transparent_signing_set,
-                &[],
-                &[],
-                #[cfg(zcash_unstable = "nuzsa")]
-                no_new_assets,
-                OsRng,
-            )
+            .mock_build(&transparent_signing_set, &[], &[], OsRng)
             .unwrap();
         // No binding signature, because only t input and outputs
         assert!(res.transaction().sapling_bundle.is_none());
@@ -3566,14 +3540,7 @@ mod tests {
             .unwrap();
 
         let res = builder
-            .mock_build(
-                &transparent_signing_set,
-                &[],
-                &[],
-                #[cfg(zcash_unstable = "nuzsa")]
-                |_| false,
-                OsRng,
-            )
+            .mock_build(&transparent_signing_set, &[], &[], OsRng)
             .unwrap();
         assert_eq!(res.transaction().expiry_height(), 0u32.into());
     }
@@ -3600,8 +3567,6 @@ mod tests {
                 &TransparentSigningSet::new(),
                 &[],
                 &[],
-                #[cfg(zcash_unstable = "nuzsa")]
-                |_| false,
                 OsRng,
             ),
             Err(Error::CoinbaseExpiryHeightMismatch {
@@ -3657,14 +3622,7 @@ mod tests {
 
         // A binding signature (and bundle) is present because there is a Sapling spend.
         let res = builder
-            .mock_build(
-                &TransparentSigningSet::new(),
-                &[extsk],
-                &[],
-                #[cfg(zcash_unstable = "nuzsa")]
-                no_new_assets,
-                OsRng,
-            )
+            .mock_build(&TransparentSigningSet::new(), &[extsk], &[], OsRng)
             .unwrap();
         assert!(res.transaction().sapling_bundle().is_some());
     }
@@ -3697,8 +3655,6 @@ mod tests {
                     &TransparentSigningSet::new(),
                     &[],
                     &[],
-                    #[cfg(zcash_unstable = "nuzsa")]
-                    no_new_assets,
                     OsRng,
                 ),
                 Err(Error::InsufficientFunds(expected)) if expected == MINIMUM_FEE.into()
@@ -3735,8 +3691,6 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nuzsa")]
-                    no_new_assets,
                     OsRng
                 ),
                 Err(Error::InsufficientFunds(expected)) if
@@ -3766,8 +3720,6 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nuzsa")]
-                    no_new_assets,
                     OsRng
                 ),
                 Err(Error::InsufficientFunds(expected)) if expected ==
@@ -3794,8 +3746,6 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nuzsa")]
-                    no_new_assets,
                     OsRng
                 ),
                 Err(Error::InsufficientFunds(expected)) if expected ==
@@ -3849,8 +3799,6 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nuzsa")]
-                    no_new_assets,
                     OsRng
                 ),
                 Err(Error::InsufficientFunds(expected)) if expected == ZatBalance::const_from_i64(1)
@@ -3896,8 +3844,6 @@ mod tests {
                     &TransparentSigningSet::new(),
                     extsks,
                     &[],
-                    #[cfg(zcash_unstable = "nuzsa")]
-                    no_new_assets,
                     OsRng
                 ),
                 Err(Error::InsufficientFunds(expected)) if expected == ZatBalance::const_from_i64(1)
@@ -3953,14 +3899,7 @@ mod tests {
                 )
                 .unwrap();
             let res = builder
-                .mock_build(
-                    &TransparentSigningSet::new(),
-                    extsks,
-                    &[],
-                    #[cfg(zcash_unstable = "nuzsa")]
-                    no_new_assets,
-                    OsRng,
-                )
+                .mock_build(&TransparentSigningSet::new(), extsks, &[], OsRng)
                 .unwrap();
             assert_eq!(
                 res.transaction()
@@ -4012,14 +3951,7 @@ mod tests {
                 .unwrap();
             builder.set_zip233_amount(Zatoshis::const_from_u64(10000));
             let res = builder
-                .mock_build(
-                    &TransparentSigningSet::new(),
-                    extsks,
-                    &[],
-                    #[cfg(zcash_unstable = "nuzsa")]
-                    no_new_assets,
-                    OsRng,
-                )
+                .mock_build(&TransparentSigningSet::new(), extsks, &[], OsRng)
                 .unwrap();
             assert_eq!(
                 res.transaction()
@@ -4126,7 +4058,6 @@ mod tests {
         let asset_2 = compute_asset_desc_hash(&NonEmpty::from_slice(b"This is Asset 2").unwrap());
 
         let prev_issued = AssetBase::custom(&AssetId::new_v0(&ik, &asset_1));
-        let is_new_asset = move |asset: &AssetBase| asset != &prev_issued;
 
         // Add spend and output for fees
         builder
@@ -4171,8 +4102,6 @@ mod tests {
                 &TransparentSigningSet::new(),
                 &[],
                 &[SpendAuthorizingKey::from(&sk)],
-                #[cfg(zcash_unstable = "nuzsa")]
-                is_new_asset,
                 OsRng,
             )
             .unwrap();
@@ -4326,7 +4255,6 @@ mod tests {
                 &TransparentSigningSet::new(),
                 &[],
                 &[SpendAuthorizingKey::from(&sk)],
-                no_new_assets,
                 OsRng,
             )
             .unwrap();
@@ -4500,7 +4428,6 @@ mod tests {
                 &TransparentSigningSet::new(),
                 &[],
                 &[SpendAuthorizingKey::from(&sk)],
-                |_| true,
                 OsRng,
             )
             .unwrap();
@@ -4639,7 +4566,6 @@ mod tests {
                 &TransparentSigningSet::new(),
                 &[],
                 &[SpendAuthorizingKey::from(&sk)],
-                no_new_assets,
                 OsRng,
             )
             .unwrap();
