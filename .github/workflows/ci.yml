@@ -37,6 +37,8 @@ env:
   # Proving code uses Rayon internally. Capping both layers prevents each
   # concurrent libtest case from trying to occupy the whole runner.
   RAYON_NUM_THREADS: 2
+  # TODO: On upstream sync, set to the latest stable Rust at the time of the new base (now 0.30.1).
+  CLIPPY_RUST_VERSION: 1.97.1
 
 jobs:
   required-test:
@@ -516,9 +518,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
         id: toolchain
         with:
-          # TODO: Update with each upstream sync. This is the latest stable Rust at the time of our
-          # upstream base, `zcash_primitives` 0.30.1.
-          toolchain: 1.97.1
+          toolchain: ${{ env.CLIPPY_RUST_VERSION }}
           components: clippy
       - run: rustup override set "${TOOLCHAIN}"
         shell: sh
@@ -604,9 +604,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master
         id: toolchain
         with:
-          # TODO: Update with each upstream sync. This is the latest stable Rust at the time of our
-          # upstream base, `zcash_primitives` 0.30.1.
-          toolchain: 1.97.1
+          toolchain: ${{ env.CLIPPY_RUST_VERSION }}
           components: clippy
       - run: rustup override set "${TOOLCHAIN}"
         shell: sh
