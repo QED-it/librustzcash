@@ -1220,6 +1220,14 @@ pub(crate) mod v2 {
         #[cfg(feature = "orchard")]
         use {
             crate::roles::{creator::Creator, redactor::Redactor},
+            ::orchard::{
+                Note,
+                keys::{FullViewingKey, Scope, SpendingKey},
+                note::{AssetBase, ExtractedNoteCommitment, RandomSeed, Rho},
+                note_encryption::{OrchardDomain, OrchardNoteEncryption},
+                value::NoteValue,
+            },
+            zcash_note_encryption::Domain,
             zcash_protocol::consensus::BranchId,
         };
 
@@ -1342,15 +1350,6 @@ pub(crate) mod v2 {
 
         #[cfg(feature = "orchard")]
         fn decryptable_action_with_memo(memo: [u8; MEMO_SIZE]) -> LogicalAction {
-            use ::orchard::{
-                Note,
-                keys::{FullViewingKey, Scope, SpendingKey},
-                note::{AssetBase, ExtractedNoteCommitment, RandomSeed, Rho},
-                note_encryption::{OrchardDomain, OrchardNoteEncryption},
-                value::NoteValue,
-            };
-            use zcash_note_encryption::Domain;
-
             let mut nullifier = [0; 32];
             nullifier[0] = 1;
             let rho = Option::from(Rho::from_bytes(&nullifier)).unwrap();
@@ -1997,7 +1996,7 @@ impl Output {
         &mut self,
         note_version: NoteVersion,
         spend_nullifier: [u8; 32],
-    ) -> Result<(), ::orchard::pczt::ParseError> {
+    ) -> Result<(), orchard::pczt::ParseError> {
         let memo: [u8; 512] = match &self.enc_ciphertext {
             EncCiphertext::Encrypted(_) => return Ok(()),
             EncCiphertext::MemoPlaintext(memo) => memo.to_memo(),
