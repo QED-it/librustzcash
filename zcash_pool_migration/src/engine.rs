@@ -52,7 +52,6 @@ use alloc::vec::Vec;
 use core::{
     fmt,
     num::{NonZeroU32, NonZeroUsize},
-    str::FromStr,
 };
 
 use corez::io;
@@ -706,7 +705,7 @@ impl MigrationStatus {
     }
 
     /// The stable lowercase wire name of the status, as stored by a backend and parsed back with
-    /// [`FromStr`]: a `&'static str`, so a store can embed it in DDL or other
+    /// [`TryFrom<&str>`](Self): a `&'static str`, so a store can embed it in DDL or other
     /// `'static` text — which the [`AsRef<str>`](AsRef) impl cannot provide, its return lifetime
     /// being tied to `&self` by the trait's signature.
     pub const fn wire_name(self) -> &'static str {
@@ -731,7 +730,7 @@ impl AsRef<str> for MigrationStatus {
     }
 }
 
-/// The error returned when a string does not name a [`MigrationStatus`] (its [`FromStr`] impl).
+/// The error returned when a string does not name a [`MigrationStatus`] (its [`TryFrom<&str>`] impl).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ParseMigrationStatusError;
 
@@ -741,11 +740,11 @@ impl fmt::Display for ParseMigrationStatusError {
     }
 }
 
-impl FromStr for MigrationStatus {
-    type Err = ParseMigrationStatusError;
+impl TryFrom<&str> for MigrationStatus {
+    type Error = ParseMigrationStatusError;
 
     /// Parses the lowercase wire name produced by [`AsRef<str>`](AsRef).
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
+    fn try_from(s: &str) -> Result<Self, Self::Error> {
         Ok(match s {
             "planning" => MigrationStatus::Planning,
             "committed" => MigrationStatus::Committed,
@@ -4583,7 +4582,7 @@ pub(crate) mod tests {
     use zcash_protocol::{local_consensus::LocalNetwork, value::COIN};
 
     /// Every `MigrationStatus` variant's wire name is pinned to its literal string, and
-    /// `FromStr` recovers the variant from the name `AsRef<str>` produces for it. Pinning the
+    /// `TryFrom<&str>` recovers the variant from the name `AsRef<str>` produces for it. Pinning the
     /// literal (rather than only round-tripping through the enum) is what catches a shared
     /// writer/reader typo in the two impls, which a round trip generated from the enum itself
     /// cannot. An unrecognized string is rejected.
@@ -4598,10 +4597,10 @@ pub(crate) mod tests {
         assert_eq!(MigrationStatus::Cancelled.as_ref(), "cancelled");
 
         for status in MigrationStatus::ALL.iter().copied() {
-            assert_eq!(MigrationStatus::from_str(status.as_ref()), Ok(status));
+            assert_eq!(MigrationStatus::try_from(status.as_ref()), Ok(status));
         }
 
-        assert!(MigrationStatus::from_str("not_a_status").is_err());
+        assert!(MigrationStatus::try_from("not_a_status").is_err());
     }
 
     /// [`MigrationStatus::ALL`] really lists every variant, in the positions the exhaustive match
@@ -4657,7 +4656,7 @@ pub(crate) mod tests {
     }
 
     /// Every `UnsatisfiableKind` variant's wire name is pinned to its literal string, and
-    /// `FromStr` recovers the variant from the name `AsRef<str>` produces for it — pinning
+    /// `TryFrom<&str>` recovers the variant from the name `AsRef<str>` produces for it — pinning
     /// the literal is what catches a shared writer/reader typo. A name this build does not know is
     /// rejected, so a store reports it as corruption rather than reading it as "unmarked".
     #[test]
@@ -4679,10 +4678,10 @@ pub(crate) mod tests {
             UnsatisfiableKind::AnchorInvalidated,
             UnsatisfiableKind::Inherited,
         ] {
-            assert_eq!(UnsatisfiableKind::from_str(kind.as_ref()), Ok(kind));
+            assert_eq!(UnsatisfiableKind::try_from(kind.as_ref()), Ok(kind));
         }
 
-        assert!(UnsatisfiableKind::from_str("not_a_kind").is_err());
+        assert!(UnsatisfiableKind::try_from("not_a_kind").is_err());
     }
 
     /// Each cause maps to the kind a mark records for it, and `marks` agrees with `kind` by
