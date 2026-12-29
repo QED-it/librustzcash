@@ -661,6 +661,12 @@ pub enum ScanError {
         protocol: ShieldedPool,
         at_height: BlockHeight,
     },
+
+    /// The block adds more notes to the Ironwood note commitment tree than its compact actions
+    /// account for, because it issues assets. A [`CompactBlock`] does not carry issued notes, so
+    /// the block cannot be scanned.
+    #[cfg(zcash_unstable = "nuzsa")]
+    IssuedNotesUnsupported { at_height: BlockHeight },
 }
 
 impl ScanError {
@@ -674,6 +680,8 @@ impl ScanError {
             TreeSizeUnknown { .. } => false,
             TreeSizeInvalid { .. } => false,
             TreeSizeOverflow { .. } => false,
+            #[cfg(zcash_unstable = "nuzsa")]
+            IssuedNotesUnsupported { .. } => false,
         }
     }
 
@@ -687,6 +695,8 @@ impl ScanError {
             TreeSizeUnknown { at_height, .. } => *at_height,
             TreeSizeInvalid { at_height, .. } => *at_height,
             TreeSizeOverflow { at_height, .. } => *at_height,
+            #[cfg(zcash_unstable = "nuzsa")]
+            IssuedNotesUnsupported { at_height } => *at_height,
         }
     }
 }
@@ -754,6 +764,11 @@ impl fmt::Display for ScanError {
                     "The {protocol:?} note commitment tree size at height {at_height} would exceed the `u32` range."
                 )
             }
+            #[cfg(zcash_unstable = "nuzsa")]
+            IssuedNotesUnsupported { at_height } => write!(
+                f,
+                "The block at height {at_height} issues assets, which scanning compact blocks does not support."
+            ),
         }
     }
 }
