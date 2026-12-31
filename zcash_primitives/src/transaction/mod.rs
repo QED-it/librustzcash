@@ -503,6 +503,12 @@ impl<A: Authorization> TransactionData<A> {
     /// The vZSA Ironwood slot carries the ZSA bundle, so `ironwood_bundle` must be built for
     /// [`orchard::bundle::BundleVersion::zsa`]. The fields are otherwise as in
     /// [`Self::from_parts_v6`].
+    ///
+    /// [`TransactionData::freeze`] and [`Transaction::write`] return an error unless
+    /// `consensus_branch_id` is [`BranchId::NuZsa`], and unless an `issue_bundle` comes with an
+    /// `ironwood_bundle`, as [ZIP 227] requires.
+    ///
+    /// [ZIP 227]: https://zips.z.cash/zip-0227
     #[cfg(zcash_unstable = "nuzsa")]
     pub fn from_parts_vzsa(
         consensus_branch_id: BranchId,
@@ -816,10 +822,21 @@ impl<A: Authorization> TransactionData<A> {
             .map_or(ZatBalance::zero(), |b| *b.value_balance())
     }
 
-    /// Returns an error if a Sapling or Orchard bundle is present, as the vZSA format has no slot
-    /// for it.
+    /// Returns an error if this cannot be a vZSA transaction:
+    /// - the consensus branch is not NuZsa, the only one that vZSA is valid in;
+    /// - a Sapling or Orchard bundle is present, as the format has no slot for it;
+    /// - an issuance bundle is present without an Ironwood bundle. [ZIP 227] requires an Action
+    ///   Group with it, whose first nullifier determines the `rho` of the issued notes.
+    ///
+    /// [ZIP 227]: https://zips.z.cash/zip-0227
     #[cfg(zcash_unstable = "nuzsa")]
-    fn check_vzsa_slots(&self) -> io::Result<()> {
+    fn check_vzsa(&self) -> io::Result<()> {
+        if !TxVersion::VZsa.valid_in_branch(self.consensus_branch_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "A vZSA transaction is only valid in the NuZsa consensus branch.",
+            ));
+        }
         if self.sapling_bundle.is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -830,6 +847,12 @@ impl<A: Authorization> TransactionData<A> {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "Orchard components cannot be present in the vZSA transaction format.",
+            ));
+        }
+        if self.issue_bundle.is_some() && self.ironwood_bundle.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "An issuance bundle requires an Action Group in the vZSA transaction format.",
             ));
         }
         Ok(())
@@ -907,10 +930,10 @@ impl Transaction {
         Transaction { txid, data }
     }
 
-    /// Refuses a bundle that the vZSA format has no slot for, as the txid would not commit to it.
+    /// Refuses data that cannot be a vZSA transaction, see [`TransactionData::check_vzsa`].
     #[cfg(zcash_unstable = "nuzsa")]
     fn from_data_vzsa(data: TransactionData<Authorized>) -> io::Result<Self> {
-        data.check_vzsa_slots()?;
+        data.check_vzsa()?;
         let txid = to_txid(
             data.version,
             data.consensus_branch_id,
@@ -1337,7 +1360,7 @@ impl Transaction {
                 "Sprout components cannot be present when serializing to the vZSA transaction format.",
             ));
         }
-        self.check_vzsa_slots()?;
+        self.check_vzsa()?;
         self.write_vzsa_header(&mut writer)?;
 
         self.write_transparent_vzsa(&mut writer)?;
@@ -1618,8 +1641,9 @@ pub mod testing {
                 sprout_bundle: None,
                 sapling_bundle,
                 orchard_bundle,
+                // An issuance bundle requires an Ironwood bundle.
+                issue_bundle: issue_bundle.filter(|_| ironwood_bundle.is_some()),
                 ironwood_bundle,
-                issue_bundle,
             }
         }
     }
@@ -1653,8 +1677,9 @@ pub mod testing {
                 sprout_bundle: None,
                 sapling_bundle,
                 orchard_bundle,
+                // An issuance bundle requires an Ironwood bundle.
+                issue_bundle: issue_bundle.filter(|_| ironwood_bundle.is_some()),
                 ironwood_bundle,
-                issue_bundle,
             }
         }
     }

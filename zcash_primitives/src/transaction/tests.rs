@@ -40,7 +40,9 @@ use crate::transaction::sighash_v6::v6_signature_hash;
 use {
     crate::transaction::{
         Authorized,
-        components::{orchard::testing as orchard_testing, sapling::testing as sapling_testing},
+        components::{
+            issuance, orchard::testing as orchard_testing, sapling::testing as sapling_testing,
+        },
         sighash_vzsa::vzsa_signature_hash,
     },
     ::orchard::{
@@ -1600,6 +1602,75 @@ fn vzsa_refuses_sapling_and_orchard_bundles() {
     let mut with_orchard = empty_vzsa();
     with_orchard.orchard_bundle = Some(orchard_bundle);
     assert_refused(with_orchard);
+}
+
+/// vZSA is valid in the NuZsa branch alone, so neither `freeze`, `write` nor `read` accepts it with
+/// the ID of another branch.
+#[cfg(zcash_unstable = "nuzsa")]
+#[test]
+fn vzsa_refuses_other_branches() {
+    // The branch ID follows the version and the version group ID in the header.
+    const BRANCH_ID_OFFSET: usize = 8;
+
+    let vectors = self::orchard_zsa_digests::make_test_vectors();
+    let encoded = &vectors.first().unwrap().tx;
+    assert!(Transaction::read(&encoded[..], BranchId::NuZsa).is_ok());
+
+    for branch_id in [BranchId::Sapling, BranchId::Nu6_3, BranchId::Nu7] {
+        assert_refused(TransactionData::from_parts_vzsa(
+            branch_id,
+            0,
+            0u32.into(),
+            None,
+            None,
+            None,
+        ));
+
+        let mut encoded = encoded.clone();
+        let branch_id_bytes = u32::from(branch_id).to_le_bytes();
+        encoded[BRANCH_ID_OFFSET..][..branch_id_bytes.len()].copy_from_slice(&branch_id_bytes);
+        assert_eq!(
+            Transaction::read(&encoded[..], BranchId::NuZsa)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+}
+
+/// ZIP 227 requires an Action Group with an issuance bundle, so neither `freeze`, `write` nor
+/// `read` accepts an issuance bundle alone.
+#[cfg(zcash_unstable = "nuzsa")]
+#[test]
+fn vzsa_refuses_an_issue_bundle_without_an_action_group() {
+    // `issuerLength` and `nIssueActions`, both zero, end a transaction that issues nothing.
+    const EMPTY_ISSUANCE: [u8; 2] = [0, 0];
+
+    let empty_vzsa =
+        || TransactionData::from_parts_vzsa(BranchId::NuZsa, 0, 0u32.into(), None, None, None);
+    let issue_bundle = orchard::issuance::testing::arb_signed_issue_bundle(1)
+        .new_tree(&mut TestRunner::default())
+        .unwrap()
+        .current();
+
+    let mut encoded = Vec::new();
+    empty_vzsa().freeze().unwrap().write(&mut encoded).unwrap();
+    assert!(Transaction::read(&encoded[..], BranchId::NuZsa).is_ok());
+    assert_eq!(
+        encoded.split_off(encoded.len() - EMPTY_ISSUANCE.len()),
+        EMPTY_ISSUANCE
+    );
+    issuance::write_bundle(Some(&issue_bundle), &mut encoded).unwrap();
+    assert_eq!(
+        Transaction::read(&encoded[..], BranchId::NuZsa)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidInput
+    );
+
+    let mut tx_data = empty_vzsa();
+    tx_data.issue_bundle = Some(issue_bundle);
+    assert_refused(tx_data);
 }
 
 /// Only the vZSA format has an issuance slot, so an issuance bundle is refused in any other

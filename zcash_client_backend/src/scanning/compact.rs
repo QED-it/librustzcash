@@ -548,7 +548,12 @@ where
         pos_tracker.increment_over_compact_tx(&tx);
     }
 
-    pos_tracker.check_end_of_compact_block_consistency(cur_height, block.chain_metadata)?;
+    pos_tracker.check_end_of_compact_block_consistency(
+        #[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
+        params,
+        cur_height,
+        block.chain_metadata,
+    )?;
 
     Ok(ScannedBlock::from_parts(
         cur_height,
@@ -740,7 +745,7 @@ impl PositionTracker {
                 u32::try_from(tx.actions.len()).expect("Orchard action count cannot exceed a u32");
             // TODO: A compact transaction does not carry the issued notes of a vZSA, so they are
             // not added to the Ironwood tree. This needs a compact format change agreed with
-            // lightwalletd.
+            // lightwalletd. Until then, `check_end_of_compact_block_consistency` refuses the block.
             self.ironwood_tree_position += u32::try_from(tx.ironwood_actions.len())
                 .expect("Ironwood action count cannot exceed a u32");
         }
@@ -748,6 +753,7 @@ impl PositionTracker {
 
     fn check_end_of_compact_block_consistency(
         &self,
+        #[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))] params: &impl consensus::Parameters,
         at_height: BlockHeight,
         chain_metadata: Option<ChainMetadata>,
     ) -> Result<(), ScanError> {
@@ -782,6 +788,14 @@ impl PositionTracker {
 
             #[cfg(feature = "orchard")]
             if chain_meta.ironwood_commitment_tree_size != self.ironwood_tree_position {
+                // This is not a reorg, which the previous block hash would have shown. Rewinding
+                // would lead back to the same block.
+                #[cfg(zcash_unstable = "nuzsa")]
+                if params.is_nu_active(NetworkUpgrade::NuZsa, at_height)
+                    && chain_meta.ironwood_commitment_tree_size > self.ironwood_tree_position
+                {
+                    return Err(ScanError::IssuedNotesUnsupported { at_height });
+                }
                 return Err(ScanError::TreeSizeMismatch {
                     protocol: ShieldedPool::Ironwood,
                     at_height,
@@ -1121,6 +1135,36 @@ mod tests {
             ),
             "a malformed Ironwood spend nullifier must produce a handleable ScanError",
         );
+    }
+
+    #[cfg(all(feature = "orchard", zcash_unstable = "nuzsa"))]
+    #[test]
+    fn issuance_is_not_a_continuity_error() {
+        // The only commitment in the block is an issued note, which a compact block does not carry.
+        let block = CompactBlock {
+            hash: vec![0; 32],
+            prev_hash: vec![0; 32],
+            height: 1,
+            chain_metadata: Some(ChainMetadata {
+                ironwood_commitment_tree_size: 1,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let prior =
+            BlockMetadata::from_parts(0.into(), BlockHash([0; 32]), Some(0), Some(0), Some(0));
+
+        let err = scan_block(
+            &Network::RegtestNetwork,
+            block,
+            &ScanningKeys::<AccountId, Infallible>::empty(),
+            &Nullifiers::empty(),
+            Some(&prior),
+        )
+        .map(|_| ())
+        .unwrap_err();
+        assert!(matches!(err, ScanError::IssuedNotesUnsupported { .. }));
+        assert!(!err.is_continuity_error());
     }
 
     #[test]

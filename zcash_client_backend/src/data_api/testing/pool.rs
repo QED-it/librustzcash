@@ -606,7 +606,6 @@ fn build_ironwood_coinbase_tx(
             &LocalTxProver::bundled(),
             &LocalTxProver::bundled(),
             &StandardFeeRule::Zip317,
-            crate::no_new_assets,
         )
         .unwrap();
     let output_index = build_result.ironwood_meta().output_action_index(0).unwrap();
@@ -7443,8 +7442,6 @@ fn build_transparent_coinbase_tx(
             &LocalTxProver::bundled(),
             // unused internally
             &StandardFeeRule::Zip317,
-            #[cfg(zcash_unstable = "nuzsa")]
-            crate::no_new_assets,
         )
         .unwrap()
 }

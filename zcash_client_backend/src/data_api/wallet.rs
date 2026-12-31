@@ -2664,8 +2664,6 @@ where
         spend_prover,
         output_prover,
         fee_rule,
-        #[cfg(zcash_unstable = "nuzsa")]
-        crate::no_new_assets,
     )?;
 
     #[cfg(feature = "orchard")]
@@ -2963,12 +2961,7 @@ where
     }
 
     // Build the transaction with the specified fee rule
-    let mut build_result = build_state.builder.build_for_pczt(
-        OsRng,
-        fee_rule,
-        #[cfg(zcash_unstable = "nuzsa")]
-        crate::no_new_assets,
-    )?;
+    let mut build_result = build_state.builder.build_for_pczt(OsRng, fee_rule)?;
 
     if let Some(expiry_height) = expiry_height {
         build_result.pczt_parts.expiry_height = expiry_height;
