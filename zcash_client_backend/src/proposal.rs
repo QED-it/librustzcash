@@ -113,6 +113,9 @@ pub enum ProposalError {
     /// The transaction version requested is not compatible with the consensus branch for which the
     /// transaction is intended.
     IncompatibleTxVersion(BranchId),
+    /// The wallet does not build transactions of the requested version.
+    #[cfg(zcash_unstable = "nuzsa")]
+    UnsupportedTxVersion(TxVersion),
     /// After NU6.3 activation, a payment to an Orchard receiver must be delivered through the
     /// Ironwood pool, which requires a version 6 transaction. The explicitly-requested transaction
     /// version has no Ironwood bundle, so it cannot carry the payment. (The Orchard turnstile is a
@@ -287,6 +290,11 @@ impl Display for ProposalError {
             ProposalError::IncompatibleTxVersion(branch_id) => write!(
                 f,
                 "The requested transaction version is incompatible with consensus branch {branch_id:?}"
+            ),
+            #[cfg(zcash_unstable = "nuzsa")]
+            ProposalError::UnsupportedTxVersion(version) => write!(
+                f,
+                "The wallet does not build transactions of the requested version {version:?}"
             ),
             ProposalError::OrchardReceiverRequiresIronwood(version) => write!(
                 f,
@@ -1452,8 +1460,13 @@ fn orchard_style_bundle_bytes(
     let dummy_count = outputs + dummy_outputs;
     let num_actions = default_count.max(dummy_count);
     if num_actions > 0 {
+        // FIXME: a ZSA bundle in the Ironwood slot of a vZSA transaction is proved under the ZSA
+        // circuit, whose proof is larger, so this under-counts such a bundle.
         ORCHARD_BUNDLE_OVERHEAD
-            + Proof::expected_proof_size(num_actions)
+            + Proof::expected_proof_size(
+                orchard::bundle::BundleVersion::orchard_v3().circuit_version(),
+                num_actions,
+            )
             + num_actions * (ORCHARD_ACTION_SIZE + ORCHARD_AUTH_SIG_SIZE)
     } else {
         0
@@ -1513,7 +1526,7 @@ mod tests {
         ValuePool,
         bundle::BundleVersion,
         keys::{FullViewingKey, SpendingKey},
-        note::{Note as OrchardNote, NoteVersion, RandomSeed, Rho},
+        note::{AssetBase, Note as OrchardNote, NoteVersion, RandomSeed, Rho},
         value::NoteValue,
     };
     use proptest::prelude::*;
@@ -1530,6 +1543,7 @@ mod tests {
         Option::from(OrchardNote::from_parts(
             recipient,
             NoteValue::from_raw(value),
+            AssetBase::zatoshi(),
             rho,
             rseed,
             version,
@@ -1874,8 +1888,9 @@ mod tests {
     /// proposal-level check, not the constructor, so the decode path is not broken.
     #[test]
     fn proposal_exceeding_the_block_size_limit_is_rejected() {
-        let proof_per_action =
-            orchard::Proof::expected_proof_size(2) - orchard::Proof::expected_proof_size(1);
+        let circuit_version = orchard::bundle::BundleVersion::orchard_v3().circuit_version();
+        let proof_per_action = orchard::Proof::expected_proof_size(circuit_version, 2)
+            - orchard::Proof::expected_proof_size(circuit_version, 1);
         let full_action_cost = ACTION_SIZE + 64 + proof_per_action;
         let oversize_spend_count = MAX_BLOCK_BYTES / full_action_cost + 1;
 
@@ -1923,8 +1938,9 @@ mod tests {
     /// `check_transaction_size`.
     #[test]
     fn proposal_fitting_within_the_block_size_limit_is_accepted() {
-        let proof_per_action =
-            orchard::Proof::expected_proof_size(2) - orchard::Proof::expected_proof_size(1);
+        let circuit_version = orchard::bundle::BundleVersion::orchard_v3().circuit_version();
+        let proof_per_action = orchard::Proof::expected_proof_size(circuit_version, 2)
+            - orchard::Proof::expected_proof_size(circuit_version, 1);
         let full_action_cost = ACTION_SIZE + 64 + proof_per_action;
         let fitting_spend_count = MAX_BLOCK_BYTES / full_action_cost - 8;
 

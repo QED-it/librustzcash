@@ -661,6 +661,12 @@ pub enum ScanError {
         protocol: ShieldedPool,
         at_height: BlockHeight,
     },
+
+    /// The block adds more notes to the Ironwood note commitment tree than its compact actions
+    /// account for, because it issues assets. A [`CompactBlock`] does not carry issued notes, so
+    /// the block cannot be scanned.
+    #[cfg(zcash_unstable = "nuzsa")]
+    IssuedNotesUnsupported { at_height: BlockHeight },
 }
 
 impl ScanError {
@@ -674,6 +680,8 @@ impl ScanError {
             TreeSizeUnknown { .. } => false,
             TreeSizeInvalid { .. } => false,
             TreeSizeOverflow { .. } => false,
+            #[cfg(zcash_unstable = "nuzsa")]
+            IssuedNotesUnsupported { .. } => false,
         }
     }
 
@@ -687,6 +695,8 @@ impl ScanError {
             TreeSizeUnknown { at_height, .. } => *at_height,
             TreeSizeInvalid { at_height, .. } => *at_height,
             TreeSizeOverflow { at_height, .. } => *at_height,
+            #[cfg(zcash_unstable = "nuzsa")]
+            IssuedNotesUnsupported { at_height } => *at_height,
         }
     }
 }
@@ -754,6 +764,11 @@ impl fmt::Display for ScanError {
                     "The {protocol:?} note commitment tree size at height {at_height} would exceed the `u32` range."
                 )
             }
+            #[cfg(zcash_unstable = "nuzsa")]
+            IssuedNotesUnsupported { at_height } => write!(
+                f,
+                "The block at height {at_height} issues assets, which scanning compact blocks does not support."
+            ),
         }
     }
 }
@@ -884,10 +899,9 @@ fn find_received<
     Nf,
     IvkTag: Copy + std::hash::Hash + Eq + Send + 'static,
     SK: ScanningKeyOps<D, AccountId, Nf>,
-    Output: ShieldedOutput<D, CIPHERTEXT_SIZE>,
+    Output: ShieldedOutput<D>,
     NoteCommitment,
     Note,
-    const CIPHERTEXT_SIZE: usize,
 >(
     block_height: BlockHeight,
     last_commitments_in_block: bool,
@@ -1009,12 +1023,13 @@ pub mod testing {
     use sapling::{
         Nullifier,
         constants::SPENDING_KEY_GENERATOR,
-        note_encryption::{SaplingDomain, sapling_note_encryption},
+        note_encryption::{COMPACT_NOTE_SIZE, SaplingDomain, sapling_note_encryption},
         util::generate_random_rseed,
         value::NoteValue,
         zip32::DiversifiableFullViewingKey,
     };
-    use zcash_note_encryption::{COMPACT_NOTE_SIZE, Domain};
+    use zcash_note_encryption::Domain;
+    use zcash_primitives::rand_compat::Rng010;
     use zcash_primitives::{
         block::BlockHash, transaction::components::sapling::zip212_enforcement,
     };
@@ -1035,7 +1050,7 @@ pub mod testing {
             nf
         };
         let fake_cmu = {
-            let fake_cmu = bls12_381::Scalar::random(&mut rng);
+            let fake_cmu = bls12_381::Scalar::random(&mut Rng010(&mut rng));
             fake_cmu.to_repr().to_vec()
         };
         let fake_epk = {
@@ -1080,13 +1095,13 @@ pub mod testing {
 
         // Create a fake Note for the account
         let mut rng = OsRng;
-        let rseed = generate_random_rseed(zip212_enforcement, &mut rng);
+        let rseed = generate_random_rseed(zip212_enforcement, &mut Rng010(&mut rng));
         let note = sapling::Note::from_parts(to, NoteValue::from_raw(value.into()), rseed);
         let encryptor = sapling_note_encryption(
             Some(dfvk.fvk().ovk),
             note.clone(),
             MemoBytes::empty().into_bytes(),
-            &mut rng,
+            &mut Rng010(&mut rng),
         );
         let cmu = note.cmu().to_bytes().to_vec();
         let ephemeral_key = SaplingDomain::epk_bytes(encryptor.epk()).0.to_vec();
@@ -1115,7 +1130,7 @@ pub mod testing {
         let cout = CompactSaplingOutput {
             cmu,
             ephemeral_key,
-            ciphertext: enc_ciphertext[..52].to_vec(),
+            ciphertext: enc_ciphertext.0[..52].to_vec(),
         };
         let mut ctx = CompactTx::default();
         let mut txid = vec![0; 32];

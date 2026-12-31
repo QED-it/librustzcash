@@ -14,8 +14,9 @@ use ::sapling::{
     value::ValueCommitment,
 };
 use redjubjub::SpendAuth;
+use sapling::note_encryption::ENC_CIPHERTEXT_SIZE;
 use zcash_encoding::{Array, CompactSize, Vector};
-use zcash_note_encryption::{ENC_CIPHERTEXT_SIZE, EphemeralKeyBytes, OUT_CIPHERTEXT_SIZE};
+use zcash_note_encryption::{EphemeralKeyBytes, OUT_CIPHERTEXT_SIZE};
 use zcash_protocol::{
     consensus::{BlockHeight, NetworkUpgrade, Parameters, ZIP212_GRACE_PERIOD},
     value::ZatBalance,
@@ -179,7 +180,7 @@ pub fn read_base<R: Read>(mut reader: R, _field: &str) -> io::Result<jubjub::Bas
 /// Consensus rules (§4.4) & (§4.5):
 /// - Canonical encoding is enforced by the API of SaplingVerificationContext::check_spend()
 ///   and SaplingVerificationContext::check_output() due to the need to parse this into a
-///   bellman::groth16::Proof.
+///   groth16::Proof.
 /// - Proof validity is enforced in SaplingVerificationContext::check_spend()
 ///   and SaplingVerificationContext::check_output()
 pub fn read_zkproof<R: Read>(mut reader: R) -> io::Result<GrothProofBytes> {
@@ -325,7 +326,7 @@ pub(crate) fn write_output_v4<W: Write>(
     writer.write_all(&output.cv().to_bytes())?;
     writer.write_all(output.cmu().to_bytes().as_ref())?;
     writer.write_all(output.ephemeral_key().as_ref())?;
-    writer.write_all(output.enc_ciphertext())?;
+    writer.write_all(output.enc_ciphertext().as_ref())?;
     writer.write_all(output.out_ciphertext())?;
     writer.write_all(output.zkproof())
 }
@@ -337,7 +338,7 @@ fn write_output_v5_without_proof<W: Write>(
     writer.write_all(&output.cv().to_bytes())?;
     writer.write_all(output.cmu().to_bytes().as_ref())?;
     writer.write_all(output.ephemeral_key().as_ref())?;
-    writer.write_all(output.enc_ciphertext())?;
+    writer.write_all(output.enc_ciphertext().as_ref())?;
     writer.write_all(output.out_ciphertext())
 }
 

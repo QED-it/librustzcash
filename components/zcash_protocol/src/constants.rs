@@ -41,6 +41,15 @@ pub const V6_TX_VERSION: u32 = 6;
 /// The version group ID for Zcash v6 transactions.
 pub const V6_VERSION_GROUP_ID: u32 = 0xD884B698;
 
+/// The vZSA transaction version, specified in the [ZSA transaction format draft](https://github.com/QED-it/zips/blob/zsa1/zips/draft-qedit-zsa-transaction-format-and-digests.rst).
+// FIXME: provisional in the draft; regenerate the test vectors that encode it if it changes.
+#[cfg(zcash_unstable = "nuzsa")]
+pub const VZSA_TX_VERSION: u32 = 99;
+/// The version group ID for Zcash vZSA transactions.
+// FIXME: provisional in the draft; regenerate the test vectors that encode it if it changes.
+#[cfg(zcash_unstable = "nuzsa")]
+pub const VZSA_VERSION_GROUP_ID: u32 = 0xFFFF_5A63;
+
 /// The maximum size in bytes of a Zcash block, and therefore the maximum size of any single
 /// transaction within one.
 ///

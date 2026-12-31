@@ -49,6 +49,7 @@ use zcash_keys::{
     keys::{UnifiedAddressRequest, UnifiedFullViewingKey, UnifiedSpendingKey},
 };
 use zcash_note_encryption::Domain;
+use zcash_primitives::rand_compat::Rng010;
 use zcash_primitives::{
     block::BlockHash,
     transaction::{Transaction, TxId, components::sapling::zip212_enforcement, fees::FeeRule},
@@ -71,12 +72,13 @@ use {
     super::ORCHARD_SHARD_HEIGHT,
     crate::proto::compact_formats::CompactOrchardAction,
     ::orchard::{
-        note::{ExtractedNoteCommitment, Note as OrchardNote, NoteVersion, RandomSeed, Rho},
+        note::{
+            AssetBase, ExtractedNoteCommitment, Note as OrchardNote, NoteVersion, RandomSeed, Rho,
+        },
         note_encryption::{IronwoodDomain, IronwoodNoteEncryption},
         tree::MerkleHashOrchard,
     },
-    group::ff::PrimeField,
-    pasta_curves::pallas,
+    pasta_curves::{group::ff::Field as _, group::ff::PrimeField, pallas},
     zcash_note_encryption::ShieldedOutput,
 };
 
@@ -127,6 +129,7 @@ use crate::{
 
 pub mod pool;
 pub mod sapling;
+pub mod sapling_rand;
 
 #[cfg(feature = "orchard")]
 pub mod orchard;
@@ -808,7 +811,7 @@ where
                     prior_cached_block.chain_state.final_sapling_tree().clone(),
                     |mut acc, _| {
                         acc.append(::sapling::Node::from_scalar(bls12_381::Scalar::random(
-                            &mut self.rng,
+                            &mut Rng010(&mut self.rng),
                         )));
                         acc
                     },
@@ -1778,6 +1781,8 @@ impl TestBuilder<(), ()> {
         nu6_3: None,
         #[cfg(zcash_unstable = "nu7")]
         nu7: None,
+        #[cfg(zcash_unstable = "nuzsa")]
+        nu_zsa: None,
     };
 
     /// Constructs a new test environment builder.
@@ -1894,6 +1899,7 @@ impl<Cache, DsFactory> TestBuilder<Cache, DsFactory> {
     /// use std::num::NonZeroU8;
     ///
     /// use incrementalmerkletree::frontier::Frontier;
+    /// use zcash_client_backend::data_api::testing::sapling_rand::random_sapling_frontier_with_prior_subtree_roots;
     /// use zcash_primitives::block::BlockHash;
     /// use zcash_protocol::consensus::{NetworkUpgrade, Parameters};
     /// use zcash_client_backend::data_api::{
@@ -1919,7 +1925,7 @@ impl<Cache, DsFactory> TestBuilder<Cache, DsFactory> {
     ///
     ///         // Construct a fake chain state for the end of block 300
     ///         let (prior_sapling_roots, sapling_initial_tree) =
-    ///             Frontier::random_with_prior_subtree_roots(
+    ///             random_sapling_frontier_with_prior_subtree_roots(
     ///                 rng,
     ///                 initial_sapling_tree_size.into(),
     ///                 NonZeroU8::new(16).unwrap(),
@@ -2344,7 +2350,7 @@ impl TestFvk for DiversifiableFullViewingKey {
             compact_sapling_output(params, height, recipient, value, sender_ovk.copied(), rng);
         ctx.outputs.push(cout);
 
-        note.nf(&self.fvk().vk.nk, u64::from(position))
+        note.nf(self.fvk().vk.nk(), u64::from(position))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2615,7 +2621,7 @@ fn compact_sapling_output<P: consensus::Parameters, R: RngCore + CryptoRng>(
     sender_ovk: Option<::sapling::keys::OutgoingViewingKey>,
     rng: &mut R,
 ) -> (CompactSaplingOutput, ::sapling::Note) {
-    let rseed = generate_random_rseed(zip212_enforcement(params, height), rng);
+    let rseed = generate_random_rseed(zip212_enforcement(params, height), &mut Rng010(&mut *rng));
     let note = ::sapling::Note::from_parts(
         recipient,
         ::sapling::value::NoteValue::from_raw(value.into_u64()),
@@ -2625,7 +2631,7 @@ fn compact_sapling_output<P: consensus::Parameters, R: RngCore + CryptoRng>(
         sender_ovk,
         note.clone(),
         MemoBytes::empty().into_bytes(),
-        rng,
+        &mut Rng010(&mut *rng),
     );
     let cmu = note.cmu().to_bytes().to_vec();
     let ephemeral_key = SaplingDomain::epk_bytes(encryptor.epk()).0.to_vec();
@@ -2635,7 +2641,7 @@ fn compact_sapling_output<P: consensus::Parameters, R: RngCore + CryptoRng>(
         CompactSaplingOutput {
             cmu,
             ephemeral_key,
-            ciphertext: enc_ciphertext[..52].to_vec(),
+            ciphertext: enc_ciphertext.0[..52].to_vec(),
         },
         note,
     )
@@ -2657,6 +2663,7 @@ fn compact_orchard_action<R: RngCore + CryptoRng>(
         nf_old,
         recipient,
         ::orchard::value::NoteValue::from_raw(value.into_u64()),
+        ::orchard::note::NoteVersion::V2,
         sender_ovk.cloned(),
     );
 
@@ -2665,16 +2672,17 @@ fn compact_orchard_action<R: RngCore + CryptoRng>(
             nullifier: compact_action.nullifier().to_bytes().to_vec(),
             cmx: compact_action.cmx().to_bytes().to_vec(),
             ephemeral_key:
-                ShieldedOutput::<::orchard::note_encryption::OrchardDomain, 52>::ephemeral_key(
+                ShieldedOutput::<::orchard::note_encryption::OrchardDomain>::ephemeral_key(
                     &compact_action,
                 )
                 .0
                 .to_vec(),
             ciphertext:
-                ShieldedOutput::<::orchard::note_encryption::OrchardDomain, 52>::enc_ciphertext(
+                ShieldedOutput::<::orchard::note_encryption::OrchardDomain>::enc_ciphertext_compact(
                     &compact_action,
-                )[..52]
-                    .to_vec(),
+                )
+                .as_ref()
+                .to_vec(),
         },
         note,
     )
@@ -2706,6 +2714,7 @@ fn compact_ironwood_action<R: RngCore + CryptoRng>(
     let note = OrchardNote::from_parts(
         recipient,
         ::orchard::value::NoteValue::from_raw(value.into_u64()),
+        AssetBase::zatoshi(),
         rho,
         rseed,
         NoteVersion::V3,
@@ -2721,7 +2730,7 @@ fn compact_ironwood_action<R: RngCore + CryptoRng>(
             nullifier: nf_old.to_bytes().to_vec(),
             cmx: cmx.to_bytes().to_vec(),
             ephemeral_key: ephemeral_key.0.to_vec(),
-            ciphertext: enc_ciphertext[..52].to_vec(),
+            ciphertext: enc_ciphertext.as_ref()[..52].to_vec(),
         },
         note,
     )

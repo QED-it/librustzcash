@@ -887,6 +887,10 @@ impl<DbT: InputSource> InputSelector for GreedyInputSelector<DbT> {
             proposed_version.map_or(Ok((true, true)), |v| {
                 let branch_id =
                     consensus::BranchId::for_height(params, BlockHeight::from(target_height));
+                #[cfg(zcash_unstable = "nuzsa")]
+                if v.supports_zsa() {
+                    return Err(ProposalError::UnsupportedTxVersion(v));
+                }
                 if v.valid_in_branch(branch_id) {
                     Ok((
                         v.has_sapling(),
@@ -1686,6 +1690,7 @@ where
     #[cfg(feature = "orchard")]
     let orchard_bundle_required = orchard_action_count > 0;
 
+    // TODO: when the wallet holds assets, count actions per asset, as `orchard_action_count` does.
     #[cfg(feature = "orchard")]
     let ironwood_action_count = orchard_fees::transactional_action_count(
         ::orchard::builder::BundleType::DEFAULT,
@@ -1744,6 +1749,10 @@ where
                 sapling_output_count,
                 orchard_action_count,
                 ironwood_action_count,
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
             )
             .map(|fee| (fee, None)),
         Address::Transparent(_) => fee_rule
@@ -1756,6 +1765,10 @@ where
                 sapling_output_count,
                 orchard_action_count,
                 ironwood_action_count,
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
             )
             .map(|fee| (fee, None)),
         Address::Unified(_) => fee_rule
@@ -1772,6 +1785,10 @@ where
                 sapling_output_count,
                 orchard_action_count,
                 ironwood_action_count,
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
             )
             .map(|fee| (fee, None)),
         // Paying a TEX recipient requires a second, purely transparent transaction that
@@ -1794,6 +1811,10 @@ where
                 sapling_output_count,
                 orchard_action_count,
                 ironwood_action_count,
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
             )
             .and_then(|tr0_fee| {
                 let tr1_fee = fee_rule.fee_required(
@@ -1804,6 +1825,10 @@ where
                     0,
                     0,
                     0,
+                    0,
+                    #[cfg(zcash_unstable = "nuzsa")]
+                    0,
+                    #[cfg(zcash_unstable = "nuzsa")]
                     0,
                 )?;
 
@@ -2203,6 +2228,11 @@ impl<DbT: InputSource> ShieldingSelector for GreedyInputSelector<DbT> {
                 sapling_output_count,
                 orchard_action_count,
                 ironwood_action_count,
+                // FIXME: issuance is not taken into account when selecting inputs.
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
             )
             // The `InputSelectorError::Change` variant is the only existing
             // carrier capable of holding an arbitrary fee-rule error

@@ -119,9 +119,7 @@ use {
     serde::{Deserialize, Serialize},
     std::collections::BTreeMap,
     transparent::pczt::Bip32Derivation,
-    zcash_note_encryption::{
-        Domain, ENC_CIPHERTEXT_SIZE, ShieldedOutput, try_output_recovery_with_pkd_esk,
-    },
+    zcash_note_encryption::{Domain, ShieldedOutput, try_output_recovery_with_pkd_esk},
     zcash_protocol::{consensus::NetworkConstants, value::BalanceError},
 };
 
@@ -1956,6 +1954,14 @@ where
     }
 
     if let Some(version) = proposed_version {
+        // The proposal may carry vZSA from `Proposal::with_proposed_version` or a custom input
+        // selector, so the wallet refuses it here as well as when it proposes.
+        #[cfg(zcash_unstable = "nuzsa")]
+        if version.supports_zsa() {
+            return Err(Error::Proposal(ProposalError::UnsupportedTxVersion(
+                version,
+            )));
+        }
         builder.propose_version(version)?;
     }
 
@@ -2640,7 +2646,11 @@ where
     }
     let sapling_extsks = &[
         spending_keys.usk.sapling().clone(),
-        spending_keys.usk.sapling().derive_internal(),
+        spending_keys
+            .usk
+            .sapling()
+            .derive_internal()
+            .ok_or(Error::KeyNotAvailable(PoolType::SAPLING))?,
     ];
     #[cfg(feature = "orchard")]
     let orchard_saks = &[spending_keys.usk.orchard().into()];
@@ -3563,8 +3573,15 @@ where
                         orchard::note::RandomSeed::from_bytes(*rseed, &rho).into_option()
                     })?;
 
-                    orchard::Note::from_parts(recipient, value, rho, rseed, note_version)
-                        .into_option()
+                    orchard::Note::from_parts(
+                        recipient,
+                        value,
+                        orchard::note::AssetBase::zatoshi(),
+                        rho,
+                        rseed,
+                        note_version,
+                    )
+                    .into_option()
                 };
 
                 let external_address = act
@@ -3708,7 +3725,7 @@ where
     fn to_sent_transaction_output<
         AccountId: Copy,
         D: Domain,
-        O: ShieldedOutput<D, { ENC_CIPHERTEXT_SIZE }>,
+        O: ShieldedOutput<D>,
         DbT: WalletRead + WalletCommitmentTrees,
         N,
     >(

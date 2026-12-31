@@ -4,6 +4,7 @@
 
 use core::marker::PhantomData;
 use rand_core::OsRng;
+use zcash_primitives::rand_compat::Rng010;
 
 use zcash_primitives::transaction::{
     Authorization, Transaction,
@@ -106,11 +107,13 @@ impl<'a> TransactionExtractor<'a> {
             |t| Ok(t.map(|t| t.map_authorization(transparent::RemoveInputInfo))),
             |s| {
                 s.map(|s| {
-                    s.apply_binding_signature(*shielded_sighash.as_ref(), OsRng)
+                    s.apply_binding_signature(*shielded_sighash.as_ref(), Rng010(OsRng))
                         .ok_or(Error::SighashMismatch)
                 })
                 .transpose()
             },
+            // FIXME: this closure also authorizes the Ironwood slot, whose ZSA bundle PCZT does
+            // not build yet. See the FIXME in `Pczt::extract_tx_data`.
             |o| {
                 o.map(|o| {
                     o.apply_binding_signature(*shielded_sighash.as_ref(), OsRng)
@@ -118,6 +121,8 @@ impl<'a> TransactionExtractor<'a> {
                 })
                 .transpose()
             },
+            #[cfg(zcash_unstable = "nuzsa")]
+            |i| i,
         )?;
 
         let tx = tx_data.freeze().expect("txid construction can't fail here");
@@ -148,6 +153,8 @@ impl Authorization for Unbound {
     type TransparentAuth = ::transparent::pczt::Unbound;
     type SaplingAuth = ::sapling::pczt::Unbound;
     type OrchardAuth = ::orchard::pczt::Unbound;
+    #[cfg(zcash_unstable = "nuzsa")]
+    type IssueAuth = ::orchard::issuance::Signed;
 }
 
 /// Errors that can occur while extracting a transaction from a PCZT.

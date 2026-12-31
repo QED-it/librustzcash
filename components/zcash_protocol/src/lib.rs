@@ -20,6 +20,10 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+// The ZSA code builds on upstream's unstable NU7 code, so it needs both flags.
+#[cfg(all(zcash_unstable = "nuzsa", not(zcash_unstable = "nu7")))]
+compile_error!(r#"`--cfg zcash_unstable="nuzsa"` requires `--cfg zcash_unstable="nu7"` as well."#);
+
 use core::fmt;
 
 pub mod consensus;

@@ -2,12 +2,16 @@
 
 use core::{cmp::Ordering, fmt};
 
+use corez::io;
 use rand_core::{CryptoRng, RngCore};
+
+use crate::rand_compat::Rng010;
 
 use ::sapling::{Note, PaymentAddress, builder::SaplingMetadata};
 use ::transparent::{
     address::TransparentAddress, builder::TransparentBuilder, bundle::TxOut, coinbase,
 };
+use orchard::note::AssetBase;
 use zcash_protocol::{
     PoolType,
     consensus::{self, BlockHeight, BranchId, Parameters},
@@ -46,6 +50,13 @@ use {::transparent::builder::TransparentInputInfo, zcash_script::script};
 #[cfg(not(feature = "transparent-inputs"))]
 use core::convert::Infallible;
 
+#[cfg(zcash_unstable = "nuzsa")]
+use orchard::{
+    Address, issuance,
+    issuance::auth::{IssueAuthKey, IssueValidatingKey, ZSASchnorr},
+    issuance::{IssueBundle, IssueInfo},
+};
+
 use super::components::sapling::zip212_enforcement;
 
 /// Since Blossom activation, the default transaction expiry delta should be 40 blocks.
@@ -79,6 +90,8 @@ pub enum Error<FE> {
     ChangeRequired(ZatBalance),
     /// An error occurred in computing the fees for a transaction.
     Fee(FeeError<FE>),
+    /// The transaction could not be serialized.
+    Transaction(io::Error),
     /// An overflow or underflow occurred when computing value balances
     Balance(BalanceError),
     /// An error occurred in constructing the transparent parts of a transaction.
@@ -108,6 +121,30 @@ pub enum Error<FE> {
     /// The builder was constructed with a target height before NU6.3 activation,
     /// or without an Ironwood anchor, but an Ironwood spend or output was added.
     IronwoodBuilderNotAvailable,
+    /// The issuance bundle not initialized.
+    #[cfg(zcash_unstable = "nuzsa")]
+    IssuanceBuilderNotAvailable,
+    /// The issuance key not initialized.
+    #[cfg(zcash_unstable = "nuzsa")]
+    IssuanceKeyNotAvailable,
+    /// An error occurred in constructing the Issuance bundle.
+    #[cfg(zcash_unstable = "nuzsa")]
+    IssuanceBundle(issuance::Error),
+    /// Issuance bundle already initialized.
+    #[cfg(zcash_unstable = "nuzsa")]
+    IssuanceBundleAlreadyInitialized,
+    /// A vZSA transaction cannot be built as a PCZT, because PCZT does not support ZSA.
+    #[cfg(zcash_unstable = "nuzsa")]
+    ZsaUnsupportedByPczt,
+    /// A ZSA operation was requested in a transaction that is not vZSA.
+    #[cfg(zcash_unstable = "nuzsa")]
+    ZsaRequiresVZsa,
+    /// A ZSA output was requested for ZEC instead of a custom asset.
+    #[cfg(zcash_unstable = "nuzsa")]
+    CustomAssetRequired,
+    /// A ZSA output was requested in a coinbase transaction.
+    #[cfg(zcash_unstable = "nuzsa")]
+    CustomAssetInCoinbase,
     /// Anchors can be deferred to proving time only under a transaction version whose
     /// txid and sighash exclude shielded anchors (V6, NU6.3 onward); this version commits
     /// its signatures to the anchors, so they must be supplied at build time (use
@@ -139,6 +176,7 @@ impl<FE: fmt::Display> fmt::Display for Error<FE> {
             ),
             Error::Balance(e) => write!(f, "Invalid amount {e:?}"),
             Error::Fee(e) => write!(f, "An error occurred in fee calculation: {e}"),
+            Error::Transaction(err) => write!(f, "Could not serialize transaction: {err}"),
             Error::TransparentBuild(err) => err.fmt(f),
             Error::SaplingBuild(err) => err.fmt(f),
             Error::OrchardBuild(err) => write!(f, "{err:?}"),
@@ -165,6 +203,34 @@ impl<FE: fmt::Display> fmt::Display for Error<FE> {
                 f,
                 "Cannot create Ironwood transactions without an Ironwood anchor, or before NU6.3 activation"
             ),
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::IssuanceBuilderNotAvailable => write!(f, "Issuance bundle not initialized"),
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::IssuanceKeyNotAvailable => write!(f, "Issuance key not initialized"),
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::IssuanceBundle(err) => write!(f, "Issuance bundle internal error: {err:?}"),
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::IssuanceBundleAlreadyInitialized => {
+                write!(f, "Issuance bundle already initialized")
+            }
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::ZsaUnsupportedByPczt => {
+                write!(f, "A vZSA transaction cannot be built as a PCZT")
+            }
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::ZsaRequiresVZsa => write!(
+                f,
+                "A ZSA operation requires a vZSA transaction, see `Builder::propose_version`"
+            ),
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::CustomAssetRequired => write!(
+                f,
+                "A ZSA output requires a custom asset, see `Builder::add_ironwood_output` for ZEC"
+            ),
+            #[cfg(zcash_unstable = "nuzsa")]
+            Error::CustomAssetInCoinbase => {
+                write!(f, "A coinbase transaction cannot pay a custom asset")
+            }
             Error::AnchorDeferralUnsupported(version) => write!(
                 f,
                 "Transaction version {version:?} commits its signatures to shielded anchors, so anchors cannot be deferred to proving time"
@@ -378,8 +444,10 @@ impl BuildConfig {
     }
 
     /// Returns the Ironwood builder for this configuration.
-    fn ironwood_builder(&self) -> Option<orchard::builder::Builder> {
-        let bundle_version = orchard::bundle::BundleVersion::ironwood_v3();
+    fn ironwood_builder(
+        &self,
+        bundle_version: orchard::bundle::BundleVersion,
+    ) -> Option<orchard::builder::Builder> {
         match self {
             BuildConfig::Standard {
                 ironwood_anchor,
@@ -412,6 +480,17 @@ impl BuildConfig {
     }
 }
 
+/// The [`orchard::bundle::BundleVersion`] of the Ironwood slot for a transaction version: the ZSA bundle in vZSA,
+/// the plain Ironwood bundle otherwise.
+fn ironwood_bundle_version(version: TxVersion) -> orchard::bundle::BundleVersion {
+    #[cfg(zcash_unstable = "nuzsa")]
+    if version.supports_zsa() {
+        return orchard::bundle::BundleVersion::zsa();
+    }
+    let _ = version;
+    orchard::bundle::BundleVersion::ironwood_v3()
+}
+
 fn orchard_action_count(
     builder: &orchard::builder::Builder,
     is_coinbase: bool,
@@ -438,7 +517,20 @@ fn orchard_action_count(
         bundle_version.default_flags()
     };
 
-    bundle_type.num_actions(flags, num_spends, num_outputs)
+    let count = bundle_type.num_actions(flags, num_spends, num_outputs)?;
+
+    // The builder pairs each asset on its own, so the assets need this many actions between them,
+    // with no minimum of their own. The bundle has whichever of the two bounds is larger.
+    #[cfg(zcash_unstable = "nuzsa")]
+    let count = count.max(
+        builder
+            .spend_output_counts()
+            .values()
+            .map(|&(spends, outputs)| spends.max(outputs))
+            .sum(),
+    );
+
+    Ok(count)
 }
 
 /// A builder for V6 (NU6.3 onward) transactions constructed as PCZTs with their
@@ -563,6 +655,7 @@ impl<P: consensus::Parameters> DeferredPcztBuilder<P> {
                 ovk,
                 recipient,
                 orchard::value::NoteValue::from_raw(value.into()),
+                AssetBase::zatoshi(),
                 memo.into_bytes(),
             )
             .map_err(Error::OrchardRecipient)
@@ -583,6 +676,7 @@ impl<P: consensus::Parameters> DeferredPcztBuilder<P> {
                 ovk,
                 recipient,
                 orchard::value::NoteValue::from_raw(value.into()),
+                AssetBase::zatoshi(),
                 memo.into_bytes(),
             )
             .map_err(Error::OrchardRecipient)
@@ -617,10 +711,13 @@ impl<P: consensus::Parameters> DeferredPcztBuilder<P> {
         memo: MemoBytes,
     ) -> Result<(), Error<FE>> {
         self.ironwood_builder
+            // FIXME: a ZSA asset cannot be reached through the deferred PCZT builder yet; PCZT
+            // support for ZSA is outstanding.
             .add_output(
                 ovk,
                 recipient,
                 orchard::value::NoteValue::from_raw(value.into()),
+                AssetBase::zatoshi(),
                 memo.into_bytes(),
             )
             .map_err(Error::IronwoodRecipient)
@@ -646,6 +743,10 @@ impl<P: consensus::Parameters> DeferredPcztBuilder<P> {
                     orchard::bundle::BundleVersion::ironwood_v3(),
                 )
                 .map_err(FeeError::Bundle)?,
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
+                #[cfg(zcash_unstable = "nuzsa")]
+                0,
             )
             .map_err(FeeError::FeeRule)
     }
@@ -807,6 +908,10 @@ pub struct Builder<P, U> {
     orchard_builder: Option<orchard::builder::Builder>,
     orchard_bundle_version: Option<orchard::bundle::BundleVersion>,
     ironwood_builder: Option<orchard::builder::Builder>,
+    #[cfg(zcash_unstable = "nuzsa")]
+    issuance_builder: Option<IssueBundle<issuance::AwaitingNullifier>>,
+    #[cfg(zcash_unstable = "nuzsa")]
+    issuance_isk: Option<orchard::issuance::auth::IssueAuthKey<ZSASchnorr>>,
     _progress_notifier: U,
 }
 
@@ -858,10 +963,15 @@ impl<P, U> Builder<P, U> {
         })
     }
 
-    /// Returns `true` if any Ironwood spend, output, or change output has been
+    /// Returns `true` if any Ironwood spend, output, change output or burn has been
     /// added to this builder (i.e. the transaction will carry an Ironwood bundle).
     fn ironwood_in_use(&self) -> bool {
         self.ironwood_builder.as_ref().is_some_and(|b| {
+            #[cfg(zcash_unstable = "nuzsa")]
+            if !b.burn().is_empty() {
+                return true;
+            }
+
             !b.spends().is_empty() || !b.outputs().is_empty() || !b.changes().is_empty()
         })
     }
@@ -897,6 +1007,27 @@ impl<P, U> Builder<P, U> {
             ));
         }
 
+        // A required Orchard bundle is built even when empty, so it needs the slot too. Gated on
+        // `nuzsa` so the non-ZSA build matches upstream, where V4 reports this case from `freeze`.
+        #[cfg(zcash_unstable = "nuzsa")]
+        if !orchard_available
+            && self.orchard_builder.as_ref().is_some_and(|b| {
+                matches!(
+                    b.bundle_type(),
+                    orchard::builder::BundleType::Transactional {
+                        bundle_required: true,
+                        ..
+                    }
+                )
+            })
+        {
+            return Err(Error::TargetIncompatible(
+                self.consensus_branch_id,
+                version,
+                Some(PoolType::ORCHARD),
+            ));
+        }
+
         {
             // Ironwood is available only when the target version carries an Ironwood bundle
             // (V6) and the consensus branch is one in which Ironwood is active.
@@ -904,6 +1035,8 @@ impl<P, U> Builder<P, U> {
                 BranchId::Nu6_3 => true,
                 #[cfg(zcash_unstable = "nu7")]
                 BranchId::Nu7 => true,
+                #[cfg(zcash_unstable = "nuzsa")]
+                BranchId::NuZsa => true,
                 _ => false,
             };
             let ironwood_available = version.has_ironwood() && ironwood_branch;
@@ -914,6 +1047,39 @@ impl<P, U> Builder<P, U> {
                     None,
                 ));
             }
+
+            // The vZSA Ironwood slot carries the ZSA bundle, so a version that requires another
+            // bundle version cannot take over a slot that is already in use.
+            #[cfg(zcash_unstable = "nuzsa")]
+            if ironwood_bundle_version(version) != ironwood_bundle_version(self.tx_version)
+                && self.ironwood_in_use()
+            {
+                return Err(Error::TargetIncompatible(
+                    self.consensus_branch_id,
+                    version,
+                    None,
+                ));
+            }
+        }
+
+        // The issuance bundle is carried by the vZSA format alone.
+        #[cfg(zcash_unstable = "nuzsa")]
+        if self.issuance_builder.is_some() && !version.supports_zsa() {
+            return Err(Error::TargetIncompatible(
+                self.consensus_branch_id,
+                version,
+                None,
+            ));
+        }
+
+        // FIXME: temporary, vZSA would lose this amount. Drop at the sync, see `has_zip233`.
+        #[cfg(all(zcash_unstable = "nuzsa", feature = "zip-233"))]
+        if version == TxVersion::VZsa && self.zip233_amount != Zatoshis::ZERO {
+            return Err(Error::TargetIncompatible(
+                self.consensus_branch_id,
+                version,
+                None,
+            ));
         }
 
         Ok(())
@@ -929,6 +1095,20 @@ impl<P, U> Builder<P, U> {
     /// added after this call.
     pub fn propose_version<FE>(&mut self, version: TxVersion) -> Result<(), Error<FE>> {
         self.check_version_compatibility(version)?;
+
+        // The Ironwood builder is built for the bundle version that the transaction version
+        // implies, so moving to a version that implies another one replaces it. v5 and v6 imply
+        // the same one, so moving between them leaves it alone, even though v5 has no slot: an
+        // unused builder is harmless, because the check above, which the build repeats, refuses a
+        // version without the slot while the slot is in use.
+        #[cfg(zcash_unstable = "nuzsa")]
+        {
+            let bundle_version = ironwood_bundle_version(version);
+            if bundle_version != ironwood_bundle_version(self.tx_version) {
+                self.ironwood_builder = self.build_config.ironwood_builder(bundle_version);
+            }
+        }
+
         self.tx_version = version;
         Ok(())
     }
@@ -958,7 +1138,7 @@ impl<P: consensus::Parameters> Builder<P, ()> {
         // The Ironwood builder exists exactly when the branch's transaction version
         // carries an Ironwood bundle (V6, i.e. NU6.3 onward).
         let ironwood_builder = if tx_version.has_ironwood() {
-            build_config.ironwood_builder()
+            build_config.ironwood_builder(ironwood_bundle_version(tx_version))
         } else {
             None
         };
@@ -1002,6 +1182,10 @@ impl<P: consensus::Parameters> Builder<P, ()> {
             orchard_builder,
             orchard_bundle_version,
             ironwood_builder,
+            #[cfg(zcash_unstable = "nuzsa")]
+            issuance_builder: None,
+            #[cfg(zcash_unstable = "nuzsa")]
+            issuance_isk: None,
             _progress_notifier: (),
         }
     }
@@ -1031,8 +1215,149 @@ impl<P: consensus::Parameters> Builder<P, ()> {
             orchard_builder: self.orchard_builder,
             orchard_bundle_version: self.orchard_bundle_version,
             ironwood_builder: self.ironwood_builder,
+            #[cfg(zcash_unstable = "nuzsa")]
+            issuance_builder: self.issuance_builder,
+            #[cfg(zcash_unstable = "nuzsa")]
+            issuance_isk: self.issuance_isk,
             _progress_notifier,
         }
+    }
+
+    /// Creates IssuanceBundle and adds an Issuance action to the transaction.
+    ///
+    /// `first_issuance` must be `true` exactly when the asset has never been issued. It adds the
+    /// reference note that [ZIP 227] requires for a new asset, and the fee then includes the
+    /// asset's creation cost.
+    ///
+    /// ZIP 227 also requires an Action Group in a transaction that issues assets. A non-coinbase
+    /// transaction therefore gets one, made of dummy actions if nothing else uses the Ironwood
+    /// slot. A coinbase transaction needs an Ironwood output for that.
+    ///
+    /// Returns an error:
+    /// - [`Error::ZsaRequiresVZsa`] if the transaction is not vZSA;
+    /// - [`Error::IssuanceBundleAlreadyInitialized`] if the builder already has an issuance bundle;
+    /// - [`Error::IronwoodBuilderNotAvailable`] if the builder has no Ironwood anchor;
+    /// - [`Error::IssuanceBundle`] if `first_issuance` is `true` and `issue_info` is `None`.
+    ///
+    /// [ZIP 227]: https://zips.z.cash/zip-0227
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn init_issuance_bundle<FE>(
+        &mut self,
+        ik: IssueAuthKey<ZSASchnorr>,
+        asset_desc_hash: [u8; 32],
+        issue_info: Option<IssueInfo>,
+        first_issuance: bool,
+        rng: impl RngCore + CryptoRng,
+    ) -> Result<(), Error<FE>> {
+        if !self.tx_version.supports_zsa() {
+            return Err(Error::ZsaRequiresVZsa);
+        }
+
+        if self.issuance_builder.is_some() {
+            return Err(Error::IssuanceBundleAlreadyInitialized);
+        }
+
+        if self.ironwood_builder.is_none() {
+            return Err(Error::IronwoodBuilderNotAvailable);
+        }
+
+        let (bundle, _) = IssueBundle::new(
+            IssueValidatingKey::<ZSASchnorr>::from(&ik),
+            asset_desc_hash,
+            issue_info,
+            first_issuance,
+            rng,
+        )
+        .map_err(Error::IssuanceBundle)?;
+
+        self.issuance_builder = Some(bundle);
+        self.issuance_isk = Some(ik);
+
+        // The builder's bundle type is fixed when it is created, so an unused builder is replaced
+        // by one that builds a bundle in any case. A builder in use already does.
+        if let BuildConfig::Standard {
+            ironwood_padding, ..
+        } = &mut self.build_config
+        {
+            ironwood_padding.bundle_required = true;
+        }
+        if !self.ironwood_in_use() {
+            self.ironwood_builder = self
+                .build_config
+                .ironwood_builder(ironwood_bundle_version(self.tx_version));
+        }
+
+        Ok(())
+    }
+
+    /// Adds an Issuance action to the transaction.
+    ///
+    /// `first_issuance` has the same meaning as in [`Self::init_issuance_bundle`].
+    ///
+    /// Returns an error:
+    /// - [`Error::ZsaRequiresVZsa`] if the transaction is not vZSA;
+    /// - [`Error::IssuanceBuilderNotAvailable`] if [`Self::init_issuance_bundle`] has not been
+    ///   called;
+    /// - [`Error::IssuanceBundle`] if `first_issuance` is `true` and the transaction already has an
+    ///   action for the asset.
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn add_recipient<FE>(
+        &mut self,
+        asset_desc_hash: [u8; 32],
+        recipient: Address,
+        value: orchard::value::NoteValue,
+        first_issuance: bool,
+        rng: impl RngCore + CryptoRng,
+    ) -> Result<(), Error<FE>> {
+        if !self.tx_version.supports_zsa() {
+            return Err(Error::ZsaRequiresVZsa);
+        }
+
+        self.issuance_builder
+            .as_mut()
+            .ok_or(Error::IssuanceBuilderNotAvailable)?
+            .add_recipient(asset_desc_hash, recipient, value, first_issuance, rng)
+            .map_err(Error::IssuanceBundle)?;
+
+        Ok(())
+    }
+
+    /// Finalizes a given asset
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn finalize_asset<FE>(&mut self, asset_desc_hash: &[u8; 32]) -> Result<(), Error<FE>> {
+        if !self.tx_version.supports_zsa() {
+            return Err(Error::ZsaRequiresVZsa);
+        }
+
+        self.issuance_builder
+            .as_mut()
+            .ok_or(Error::IssuanceBuilderNotAvailable)?
+            .finalize_action(asset_desc_hash);
+
+        Ok(())
+    }
+
+    /// Adds a Burn action to the transaction.
+    ///
+    /// Burning is a ZSA feature, so it targets the Ironwood slot, which carries the ZSA bundle in
+    /// a vZSA transaction.
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn add_burn<FE>(
+        &mut self,
+        value: orchard::value::NoteValue,
+        asset: AssetBase,
+    ) -> Result<(), Error<FE>> {
+        if !self.tx_version.supports_zsa() {
+            return Err(Error::ZsaRequiresVZsa);
+        }
+
+        self.ironwood_builder
+            .as_mut()
+            .ok_or(Error::IronwoodBuilderNotAvailable)?
+            .add_burn(asset, value)
+            .map_err(Error::IronwoodBuild)?;
+
+        Ok(())
     }
 }
 
@@ -1084,6 +1409,9 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     }
 
     /// Adds an Orchard recipient to the transaction.
+    ///
+    /// The Orchard slot carries ZEC only: ZSA lives in the Ironwood slot, so use
+    /// `add_ironwood_output_zsa` to pay a custom asset.
     pub fn add_orchard_output<FE>(
         &mut self,
         ovk: Option<orchard::keys::OutgoingViewingKey>,
@@ -1098,6 +1426,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
                 ovk,
                 recipient,
                 orchard::value::NoteValue::from_raw(value.into()),
+                AssetBase::zatoshi(),
                 memo.into_bytes(),
             )
             .map_err(Error::OrchardRecipient)
@@ -1125,6 +1454,8 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
                 ovk,
                 recipient,
                 orchard::value::NoteValue::from_raw(value.into()),
+                // Change in the Orchard value pool is always ZEC.
+                AssetBase::zatoshi(),
                 memo.into_bytes(),
             )
             .map_err(Error::OrchardRecipient)
@@ -1159,10 +1490,47 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
         Ok(())
     }
 
-    /// Adds an Ironwood recipient to the transaction.
+    /// Adds a ZSA note to be spent in the ZSA bundle of a vZSA transaction.
     ///
-    /// This uses [`orchard::note::NoteVersion::V3`], the Ironwood note
-    /// plaintext format.
+    /// The note must use [`orchard::note::NoteVersion::ZSA`]. An Ironwood note is spent with
+    /// [`Self::add_ironwood_spend`], in a vZSA transaction as well.
+    ///
+    /// Returns an error:
+    /// - [`Error::ZsaRequiresVZsa`] if the transaction is not vZSA;
+    /// - [`Error::IronwoodBuilderNotAvailable`] if the builder has no Ironwood anchor;
+    /// - [`Error::IronwoodSpendUnsupportedNoteVersion`] if the given note has another version;
+    /// - [`Error::IronwoodSpend`] if the given Merkle path does not have the required Ironwood
+    ///   anchor for the note.
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn add_ironwood_spend_zsa<FE>(
+        &mut self,
+        fvk: orchard::keys::FullViewingKey,
+        note: orchard::Note,
+        merkle_path: orchard::tree::MerklePath,
+    ) -> Result<(), Error<FE>> {
+        if !self.tx_version.supports_zsa() {
+            return Err(Error::ZsaRequiresVZsa);
+        }
+
+        let builder = self
+            .ironwood_builder
+            .as_mut()
+            .ok_or(Error::IronwoodBuilderNotAvailable)?;
+
+        if note.version() != orchard::note::NoteVersion::ZSA {
+            return Err(Error::IronwoodSpendUnsupportedNoteVersion(note.version()));
+        }
+
+        builder
+            .add_spend(fvk, note, merkle_path)
+            .map_err(Error::IronwoodSpend)
+    }
+
+    /// Adds an Ironwood recipient of ZEC to the transaction.
+    ///
+    /// The note uses the plaintext version of the transaction's Ironwood slot:
+    /// [`orchard::note::NoteVersion::ZSA`] in a vZSA transaction, and
+    /// [`orchard::note::NoteVersion::V3`] otherwise.
     pub fn add_ironwood_output<FE>(
         &mut self,
         ovk: Option<orchard::keys::OutgoingViewingKey>,
@@ -1177,8 +1545,46 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
                 ovk,
                 recipient,
                 orchard::value::NoteValue::from_raw(value.into()),
+                AssetBase::zatoshi(),
                 memo.into_bytes(),
             )
+            .map_err(Error::IronwoodRecipient)
+    }
+
+    /// Adds an Ironwood recipient of a custom asset to a vZSA transaction.
+    ///
+    /// `value` is in units of `asset`. The build fails unless the asset's spends equal its outputs
+    /// plus its burn.
+    ///
+    /// Returns an error:
+    /// - [`Error::ZsaRequiresVZsa`] if the transaction is not vZSA;
+    /// - [`Error::CustomAssetRequired`] if `asset` is ZEC;
+    /// - [`Error::CustomAssetInCoinbase`] if the transaction is a coinbase transaction;
+    /// - [`Error::IronwoodBuilderNotAvailable`] if the builder has no Ironwood anchor;
+    /// - [`Error::IronwoodRecipient`] if the Ironwood builder refuses the output.
+    #[cfg(zcash_unstable = "nuzsa")]
+    pub fn add_ironwood_output_zsa<FE>(
+        &mut self,
+        ovk: Option<orchard::keys::OutgoingViewingKey>,
+        recipient: orchard::Address,
+        value: orchard::value::NoteValue,
+        asset: AssetBase,
+        memo: MemoBytes,
+    ) -> Result<(), Error<FE>> {
+        if !self.tx_version.supports_zsa() {
+            return Err(Error::ZsaRequiresVZsa);
+        }
+        if asset.is_zatoshi().into() {
+            return Err(Error::CustomAssetRequired);
+        }
+        if self.build_config.is_coinbase() {
+            return Err(Error::CustomAssetInCoinbase);
+        }
+
+        self.ironwood_builder
+            .as_mut()
+            .ok_or(Error::IronwoodBuilderNotAvailable)?
+            .add_output(ovk, recipient, value, asset, memo.into_bytes())
             .map_err(Error::IronwoodRecipient)
     }
 
@@ -1323,7 +1729,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
                 orchard_action_count(
                     builder,
                     self.build_config.is_coinbase(),
-                    orchard::bundle::BundleVersion::ironwood_v3(),
+                    ironwood_bundle_version(self.tx_version),
                 )
             })
             .map_err(FeeError::Bundle)?;
@@ -1358,6 +1764,20 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
                     })
                     .map_err(FeeError::Bundle)?,
                 ironwood_actions,
+                #[cfg(zcash_unstable = "nuzsa")]
+                self.issuance_builder.as_ref().map_or(0, |bundle| {
+                    // The builder has one action per asset, and puts a reference note first in
+                    // the actions that create their asset.
+                    bundle
+                        .actions()
+                        .iter()
+                        .filter(|action| action.get_reference_note().is_some())
+                        .count()
+                }),
+                #[cfg(zcash_unstable = "nuzsa")]
+                self.issuance_builder
+                    .as_ref()
+                    .map_or(0, |bundle| bundle.get_all_notes().len()),
             )
             .map_err(FeeError::FeeRule)
     }
@@ -1366,6 +1786,68 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     pub fn set_zip233_amount(&mut self, zip233_amount: Zatoshis) {
         self.zip233_amount = zip233_amount;
     }
+}
+
+#[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+trait BuildInternalAuth:
+    Authorization<
+        SaplingAuth = sapling::builder::InProgress<
+            sapling::builder::Proven,
+            sapling::builder::Unsigned,
+        >,
+        OrchardAuth = orchard::builder::InProgress<
+            orchard::builder::Unproven,
+            orchard::builder::Unauthorized,
+        >,
+        IssueAuth = orchard::issuance::AwaitingSighash,
+    >
+{
+}
+
+#[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+impl<T> BuildInternalAuth for T where
+    T: Authorization<
+            SaplingAuth = sapling::builder::InProgress<
+                sapling::builder::Proven,
+                sapling::builder::Unsigned,
+            >,
+            OrchardAuth = orchard::builder::InProgress<
+                orchard::builder::Unproven,
+                orchard::builder::Unauthorized,
+            >,
+            IssueAuth = orchard::issuance::AwaitingSighash,
+        >
+{
+}
+
+#[cfg(all(feature = "circuits", not(zcash_unstable = "nuzsa")))]
+trait BuildInternalAuth:
+    Authorization<
+        SaplingAuth = sapling::builder::InProgress<
+            sapling::builder::Proven,
+            sapling::builder::Unsigned,
+        >,
+        OrchardAuth = orchard::builder::InProgress<
+            orchard::builder::Unproven,
+            orchard::builder::Unauthorized,
+        >,
+    >
+{
+}
+
+#[cfg(all(feature = "circuits", not(zcash_unstable = "nuzsa")))]
+impl<T> BuildInternalAuth for T where
+    T: Authorization<
+            SaplingAuth = sapling::builder::InProgress<
+                sapling::builder::Proven,
+                sapling::builder::Unsigned,
+            >,
+            OrchardAuth = orchard::builder::InProgress<
+                orchard::builder::Unproven,
+                orchard::builder::Unauthorized,
+            >,
+        >
+{
 }
 
 impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U> {
@@ -1416,7 +1898,6 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             }
             BuildConfig::Standard { .. } => {
                 let fee = self.get_fee(fee_rule).map_err(Error::Fee)?;
-
                 self.build_internal::<Unauthorized, _, _, _, _>(
                     |b| Ok(b.build()),
                     |b, unauthed_tx, txid_parts| {
@@ -1459,16 +1940,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
         fee: Option<Zatoshis>,
     ) -> Result<BuildResult, Error<FE>>
     where
-        A: Authorization<
-                SaplingAuth = sapling::builder::InProgress<
-                    sapling::builder::Proven,
-                    sapling::builder::Unsigned,
-                >,
-                OrchardAuth = orchard::builder::InProgress<
-                    orchard::builder::Unproven,
-                    orchard::builder::Unauthorized,
-                >,
-            >,
+        A: BuildInternalAuth,
         A::TransparentAuth: transparent::sighash::TransparentAuthorizingContext,
         R: RngCore + CryptoRng,
         SP: SpendProver,
@@ -1504,7 +1976,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             .sapling_builder
             .and_then(|builder| {
                 builder
-                    .build::<SP, OP, _, _>(sapling_extsks, &mut rng)
+                    .build::<SP, OP, _, _>(sapling_extsks, Rng010(&mut rng))
                     .map_err(Error::SaplingBuild)
                     .transpose()
                     .map(|res| {
@@ -1516,7 +1988,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
                                 bundle.create_proofs(
                                     spend_prover,
                                     output_prover,
-                                    &mut rng,
+                                    Rng010(&mut rng),
                                     self._progress_notifier,
                                 ),
                                 sapling_meta,
@@ -1530,7 +2002,7 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             None => (None, SaplingMetadata::empty()),
         };
 
-        let (orchard_bundle, orchard_meta) = match self
+        let (unproven_orchard_bundle, orchard_meta) = match self
             .orchard_builder
             .and_then(|builder| {
                 builder
@@ -1558,6 +2030,18 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             None => (None, orchard::builder::BundleMetadata::empty()),
         };
 
+        #[cfg(zcash_unstable = "nuzsa")]
+        let issue_bundle_awaiting_sighash = match self.issuance_builder {
+            Some(b) => {
+                let nullifier =
+                    first_nullifier(&ironwood_bundle).ok_or(Error::<FE>::IronwoodBuild(
+                        orchard::builder::BuildError::BundleTypeNotSatisfiable,
+                    ))?;
+                Some(b.update_rho(nullifier, &mut rng))
+            }
+            None => None,
+        };
+
         let unauthed_tx: TransactionData<A> = TransactionData {
             version: self.tx_version,
             consensus_branch_id: self.consensus_branch_id,
@@ -1577,8 +2061,10 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             // <https://zips.z.cash/protocol/protocol.pdf#txnconsensus>
             sprout_bundle: None,
             sapling_bundle,
-            orchard_bundle,
+            orchard_bundle: unproven_orchard_bundle,
             ironwood_bundle,
+            #[cfg(zcash_unstable = "nuzsa")]
+            issue_bundle: issue_bundle_awaiting_sighash,
         };
 
         //
@@ -1601,11 +2087,17 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
 
         let sapling_asks = sapling_extsks
             .iter()
-            .map(|extsk| extsk.expsk.ask.clone())
+            .map(|extsk| extsk.expsk().ask().clone())
             .collect::<Vec<_>>();
         let sapling_bundle = unauthed_tx
             .sapling_bundle
-            .map(|b| b.apply_signatures(&mut rng, *shielded_sig_commitment.as_ref(), &sapling_asks))
+            .map(|b| {
+                b.apply_signatures(
+                    Rng010(&mut rng),
+                    *shielded_sig_commitment.as_ref(),
+                    &sapling_asks,
+                )
+            })
             .transpose()
             .map_err(Error::SaplingBuild)?;
 
@@ -1625,6 +2117,16 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
                 .circuit_version()
             })
         };
+
+        // The only Orchard-style bundle of a vZSA is the ZSA bundle, which has its own circuit.
+        #[cfg(zcash_unstable = "nuzsa")]
+        let orchard_circuit_version = orchard_circuit_version.map(|circuit_version| {
+            if unauthed_tx.version.supports_zsa() {
+                ironwood_bundle_version(unauthed_tx.version).circuit_version()
+            } else {
+                circuit_version
+            }
+        });
 
         // Reuse a process-wide cached proving key rather than reconstructing it on
         // every `build` call. See `cached_orchard_proving_key`.
@@ -1655,6 +2157,18 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             })
             .transpose()
             .map_err(Error::OrchardBuild)?;
+
+        #[cfg(zcash_unstable = "nuzsa")]
+        let issue_bundle = if let Some(bundle) = unauthed_tx.issue_bundle {
+            let prepared = bundle.prepare(*shielded_sig_commitment.as_ref());
+            let isk = self
+                .issuance_isk
+                .as_ref()
+                .ok_or_else(|| Error::IssuanceKeyNotAvailable)?;
+            Some(prepared.sign(isk).map_err(Error::IssuanceBundle)?)
+        } else {
+            None
+        };
 
         let ironwood_bundle = unauthed_tx
             .ironwood_bundle
@@ -1688,12 +2202,12 @@ impl<P: consensus::Parameters, U: sapling::builder::ProverProgress> Builder<P, U
             sapling_bundle,
             orchard_bundle,
             ironwood_bundle,
+            #[cfg(zcash_unstable = "nuzsa")]
+            issue_bundle,
         };
 
-        // The unwrap() here is safe because the txid hashing
-        // of freeze() should be infalliable.
         Ok(BuildResult {
-            transaction: authorized_tx.freeze().unwrap(),
+            transaction: authorized_tx.freeze().map_err(Error::Transaction)?,
             sapling_meta,
             orchard_meta,
             ironwood_meta,
@@ -1707,11 +2221,19 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     /// Upon success, returns a struct containing the PCZT components, and the
     /// [`SaplingMetadata`] and [`orchard::builder::BundleMetadata`] generated during the
     /// build process.
+    ///
+    /// A vZSA transaction is refused, because PCZT does not support ZSA.
     pub fn build_for_pczt<R: RngCore + CryptoRng, FR: FeeRule>(
         self,
         mut rng: R,
         fee_rule: &FR,
     ) -> Result<PcztResult<P>, Error<FR::Error>> {
+        // PCZT has no slot for the issuance bundle and cannot build the ZSA bundle.
+        #[cfg(zcash_unstable = "nuzsa")]
+        if self.tx_version.supports_zsa() {
+            return Err(Error::ZsaUnsupportedByPczt);
+        }
+
         let fee = self.get_fee(fee_rule).map_err(Error::Fee)?;
         self.check_version_compatibility::<FR::Error>(self.tx_version)?;
         self.check_coinbase_expiry_height::<FR::Error>()?;
@@ -1739,7 +2261,7 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
             .sapling_builder
             .map(|builder| {
                 builder
-                    .build_for_pczt(&mut rng)
+                    .build_for_pczt(Rng010(&mut rng))
                     .map_err(Error::SaplingBuild)
             })
             .transpose()?
@@ -1800,6 +2322,18 @@ impl<P: consensus::Parameters, U> Builder<P, U> {
     }
 }
 
+/// The nullifier that seeds issuance note randomness: the first action of the ZSA bundle, which
+/// a vZSA transaction carries in its Ironwood slot.
+#[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+fn first_nullifier<A: orchard::bundle::Authorization>(
+    ironwood_bundle: &Option<orchard::Bundle<A, ZatBalance>>,
+) -> Option<&orchard::note::Nullifier> {
+    ironwood_bundle
+        .as_ref()
+        .filter(|b| b.bundle_version() == orchard::bundle::BundleVersion::zsa())
+        .map(|b| b.actions().first().nullifier())
+}
+
 /// Returns a process-wide cached Orchard proving key for the given circuit version.
 ///
 /// Building an Orchard proving key is expensive, and the transaction builder would
@@ -1826,11 +2360,15 @@ pub fn cached_orchard_proving_key(
     static INSECURE_PRE_NU6_2: OnceLock<ProvingKey> = OnceLock::new();
     static FIXED_POST_NU6_2: OnceLock<ProvingKey> = OnceLock::new();
     static POST_NU6_3: OnceLock<ProvingKey> = OnceLock::new();
+    static ZSA: OnceLock<ProvingKey> = OnceLock::new();
 
     let cell = match circuit_version {
         OrchardCircuitVersion::InsecurePreNu6_2 => &INSECURE_PRE_NU6_2,
         OrchardCircuitVersion::FixedPostNu6_2 => &FIXED_POST_NU6_2,
         OrchardCircuitVersion::PostNu6_3 => &POST_NU6_3,
+        OrchardCircuitVersion::ZSA => &ZSA,
+        // The forked orchard marks this enum `#[non_exhaustive]`.
+        _ => panic!("unknown Orchard circuit version: {circuit_version:?}"),
     };
     cell.get_or_init(|| ProvingKey::build(circuit_version))
 }
@@ -1914,6 +2452,7 @@ mod tests {
     #[cfg(feature = "circuits")]
     use {
         super::{Builder, Error},
+        crate::rand_compat::Rng010,
         crate::transaction::{
             builder::{BuildConfig, BundlePadding},
             fees::zip317::MINIMUM_FEE,
@@ -1932,6 +2471,10 @@ mod tests {
         },
     };
 
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    #[cfg(not(feature = "transparent-inputs"))]
+    use zip32::AccountId;
+
     #[cfg(all(feature = "transparent-inputs", feature = "circuits"))]
     use {
         crate::transaction::{
@@ -1941,6 +2484,33 @@ mod tests {
         ::transparent::keys::{AccountPrivKey, IncomingViewingKey, NonHardenedChildIndex},
         zcash_protocol::consensus::BranchId,
         zip32::AccountId,
+    };
+
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    use {
+        super::DeferredPcztBuilder,
+        crate::transaction::{
+            fees::zip317,
+            tests::{issued_earlier, vzsa_shielded_sighash},
+        },
+        nonempty::NonEmpty,
+        orchard::{
+            bundle::BundleVersion,
+            issuance::auth::{IssueAuthKey, IssueValidatingKey},
+            issuance::{
+                IssueInfo, compute_asset_desc_hash, verify_issue_bundle,
+                verify_issue_bundle_actions,
+            },
+            keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey},
+            note::{AssetBase, AssetId, Note, NoteVersion, RandomSeed, Rho},
+            note_encryption::{NoteEncryptionDomain, ZSAVersion},
+            tree::MerkleHashOrchard,
+            value::{MAX_NOTE_VALUE, NoteValue},
+        },
+        rand_core::RngCore,
+        shardtree::{ShardTree, store::memory::MemoryShardStore},
+        zcash_note_encryption::try_note_decryption,
+        zcash_protocol::{PoolType, memo::Memo},
     };
 
     // The Ironwood tests below reference `TxVersion`/`BranchId` directly; without the
@@ -1963,6 +2533,8 @@ mod tests {
             nu6_3: Some(BlockHeight::from_u32(10)),
             #[cfg(zcash_unstable = "nu7")]
             nu7: None,
+            #[cfg(zcash_unstable = "nuzsa")]
+            nu_zsa: None,
         }
     }
 
@@ -1980,6 +2552,17 @@ mod tests {
             nu6_2: Some(BlockHeight::from_u32(9)),
             nu6_3: Some(BlockHeight::from_u32(10)),
             nu7: Some(BlockHeight::from_u32(11)),
+            #[cfg(zcash_unstable = "nuzsa")]
+            nu_zsa: None,
+        }
+    }
+
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn nu_zsa_test_network() -> zcash_protocol::local_consensus::LocalNetwork {
+        zcash_protocol::local_consensus::LocalNetwork {
+            nu7: None,
+            nu_zsa: Some(BlockHeight::from_u32(11)),
+            ..nu7_test_network()
         }
     }
 
@@ -2276,7 +2859,15 @@ mod tests {
         let rseed = (0u8..=255)
             .find_map(|b| orchard::note::RandomSeed::from_bytes([b; 32], &rho).into_option())
             .expect("at least one test rseed is valid");
-        let note = orchard::Note::from_parts(recipient, value, rho, rseed, version).unwrap();
+        let note = orchard::Note::from_parts(
+            recipient,
+            value,
+            orchard::note::AssetBase::zatoshi(),
+            rho,
+            rseed,
+            version,
+        )
+        .unwrap();
         let zero = orchard::tree::MerkleHashOrchard::from_bytes(&[0; 32]).unwrap();
         let merkle_path = orchard::tree::MerklePath::from_parts(0, [zero; 32]);
 
@@ -2326,6 +2917,234 @@ mod tests {
         );
     }
 
+    /// At NuZsa the builders do not make vZSA by default, so vZSA is built only on request.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn builders_do_not_default_to_vzsa_at_nu_zsa() {
+        let mut builder = Builder::new(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: None,
+                ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        assert!(!builder.tx_version.supports_zsa());
+        // A ZSA operation then gets an error that names the cause.
+        assert_matches!(
+            builder.add_burn::<Infallible>(NoteValue::from_raw(1), AssetBase::zatoshi()),
+            Err(Error::ZsaRequiresVZsa)
+        );
+
+        let deferred = DeferredPcztBuilder::new::<Infallible>(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BundlePadding::DEFAULT,
+            BundlePadding::DEFAULT,
+        )
+        .unwrap();
+        assert!(!deferred.tx_version.supports_zsa());
+    }
+
+    /// PCZT does not support ZSA, so a vZSA transaction is refused instead of losing its bundles.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn build_for_pczt_refuses_vzsa() {
+        let mut builder = Builder::new(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: None,
+                ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
+
+        assert_matches!(
+            builder.build_for_pczt(OsRng, &zip317::FeeRule::standard()),
+            Err(Error::ZsaUnsupportedByPczt)
+        );
+    }
+
+    /// The vZSA Ironwood slot carries the ZSA bundle, so a lower version proposed after an
+    /// Ironwood output has been added must be refused rather than pair the two.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn propose_version_rejects_v6_after_an_ironwood_output() {
+        let mut builder = Builder::new(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: None,
+                ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
+        let sk = orchard::keys::SpendingKey::from_bytes([7; 32]).unwrap();
+        let recipient = orchard::keys::FullViewingKey::from(&sk)
+            .address_at(0u32, orchard::keys::Scope::External);
+        builder
+            .add_ironwood_output::<Infallible>(
+                None,
+                recipient,
+                Zatoshis::const_from_u64(10_000),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+
+        assert_matches!(
+            builder.propose_version::<Infallible>(TxVersion::V6),
+            Err(Error::TargetIncompatible(
+                BranchId::NuZsa,
+                TxVersion::V6,
+                None
+            ))
+        );
+    }
+
+    /// vZSA has no Sapling or Orchard slot, so an output to either pool makes it incompatible.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn vzsa_rejects_sapling_and_orchard_outputs() {
+        let build_config = BuildConfig::Standard {
+            sapling_anchor: Some(sapling::Anchor::empty_tree()),
+            orchard_anchor: Some(orchard::Anchor::empty_tree()),
+            ironwood_anchor: None,
+            orchard_padding: BundlePadding::DEFAULT,
+            ironwood_padding: BundlePadding::DEFAULT,
+        };
+        let sapling_recipient = ExtendedSpendingKey::master(&[])
+            .expect("the derivation path yields a valid key")
+            .to_diversifiable_full_viewing_key()
+            .default_address()
+            .1;
+        // The v3 Orchard pool forbids cross-address outputs, so the Orchard output is change.
+        let orchard_fvk = FullViewingKey::from(&SpendingKey::from_bytes([7; 32]).unwrap());
+        let orchard_recipient = orchard_fvk.address_at(0u32, Scope::Internal);
+
+        let mut builder = Builder::new(nu_zsa_test_network(), 11u32.into(), build_config.clone());
+        builder
+            .add_sapling_output::<Infallible>(
+                None,
+                sapling_recipient,
+                Zatoshis::const_from_u64(10_000),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        assert_matches!(
+            builder.propose_version::<Infallible>(TxVersion::VZsa),
+            Err(Error::TargetIncompatible(
+                BranchId::NuZsa,
+                TxVersion::VZsa,
+                Some(PoolType::SAPLING)
+            ))
+        );
+
+        let mut builder = Builder::new(nu_zsa_test_network(), 11u32.into(), build_config);
+        builder
+            .add_orchard_change_output::<Infallible>(
+                orchard_fvk,
+                None,
+                orchard_recipient,
+                Zatoshis::const_from_u64(10_000),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        assert_matches!(
+            builder.propose_version::<Infallible>(TxVersion::VZsa),
+            Err(Error::TargetIncompatible(
+                BranchId::NuZsa,
+                TxVersion::VZsa,
+                Some(PoolType::ORCHARD)
+            ))
+        );
+    }
+
+    /// A required Orchard bundle is built even without outputs, so vZSA refuses it too.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn vzsa_rejects_a_required_orchard_bundle() {
+        let builder = Builder::new(
+            nu_zsa_test_network(),
+            11u32.into(),
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: Some(orchard::Anchor::empty_tree()),
+                ironwood_anchor: None,
+                orchard_padding: BundlePadding {
+                    bundle_required: true,
+                    pad_to_minimum: None,
+                },
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+
+        assert_matches!(
+            builder.check_version_compatibility::<Infallible>(TxVersion::VZsa),
+            Err(Error::TargetIncompatible(
+                BranchId::NuZsa,
+                TxVersion::VZsa,
+                Some(PoolType::ORCHARD)
+            ))
+        );
+    }
+
+    /// An empty builder taken through any pair of proposals must keep an Ironwood slot whose
+    /// bundle version matches the final transaction version. Orchard's builder doesn't report
+    /// its bundle version, so the test tells them apart with a burn, which only the ZSA bundle of
+    /// vZSA accepts.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn propose_version_rebuilds_the_ironwood_slot_for_every_pair() {
+        let ik = IssueValidatingKey::from(&IssueAuthKey::from_zip32_seed(&[9; 32], 1, 0).unwrap());
+        let asset_desc = compute_asset_desc_hash(&NonEmpty::from_slice(b"asset").unwrap());
+        let asset = AssetBase::custom(&AssetId::new_v0(&ik, &asset_desc));
+        let cases = [
+            (TxVersion::V5, false),
+            (TxVersion::V6, false),
+            (TxVersion::VZsa, true),
+        ];
+
+        for (from, _) in cases {
+            for (to, zsa) in cases {
+                let mut builder = Builder::new(
+                    nu_zsa_test_network(),
+                    11u32.into(),
+                    BuildConfig::Standard {
+                        sapling_anchor: None,
+                        orchard_anchor: None,
+                        ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                        orchard_padding: BundlePadding::DEFAULT,
+                        ironwood_padding: BundlePadding::DEFAULT,
+                    },
+                );
+                builder.propose_version::<Infallible>(from).unwrap();
+                builder.propose_version::<Infallible>(to).unwrap();
+
+                assert_eq!(builder.tx_version, to, "{from:?} then {to:?}");
+                let burn = builder
+                    .ironwood_builder
+                    .as_mut()
+                    .expect("the Ironwood slot is kept")
+                    .add_burn(asset, NoteValue::from_raw(1));
+                assert_eq!(burn.is_ok(), zsa, "{from:?} then {to:?}");
+            }
+        }
+    }
+
     #[test]
     #[cfg(feature = "circuits")]
     fn orchard_action_count_uses_cross_address_disabled_count() {
@@ -2339,6 +3158,7 @@ mod tests {
         let note = orchard::Note::from_parts(
             spend_recipient,
             orchard::value::NoteValue::from_raw(10_000),
+            orchard::note::AssetBase::zatoshi(),
             rho,
             rseed,
             orchard::note::NoteVersion::V2,
@@ -2372,6 +3192,7 @@ mod tests {
                     None,
                     recipient,
                     orchard::value::NoteValue::from_raw(1_000),
+                    orchard::note::AssetBase::zatoshi(),
                     [0u8; 512],
                 )
                 .unwrap();
@@ -2386,6 +3207,87 @@ mod tests {
                 orchard::bundle::BundleVersion::orchard_v3(),
             )
             .unwrap(),
+            3
+        );
+    }
+
+    /// The ZSA builder pads each asset on its own, so a bundle carrying two assets has more
+    /// actions than the totals of its spends and outputs imply.
+    #[test]
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    fn orchard_action_count_counts_each_asset() {
+        let sk = orchard::keys::SpendingKey::from_bytes([7; 32]).unwrap();
+        let fvk = orchard::keys::FullViewingKey::from(&sk);
+        let recipient = fvk.address_at(0u32, orchard::keys::Scope::External);
+
+        let note_of = |asset: AssetBase, rho_seed: u8| {
+            let rho = orchard::note::Rho::from_bytes(&[rho_seed; 32]).unwrap();
+            let rseed = (0u8..=255)
+                .find_map(|b| orchard::note::RandomSeed::from_bytes([b; 32], &rho).into_option())
+                .expect("at least one test rseed is valid");
+            orchard::Note::from_parts(
+                recipient,
+                orchard::value::NoteValue::from_raw(10_000),
+                asset,
+                rho,
+                rseed,
+                orchard::note::NoteVersion::ZSA,
+            )
+            .unwrap()
+        };
+        let leaf_of = |note: &orchard::Note| {
+            orchard::tree::MerkleHashOrchard::from_cmx(&note.commitment().into())
+        };
+
+        let asset = (0u8..=255)
+            .find_map(|b| AssetBase::from_bytes(&[b; 32]).into_option())
+            .expect("at least one test asset base is valid");
+        let zec_note = note_of(AssetBase::zatoshi(), 1);
+        let asset_note = note_of(asset, 2);
+
+        // Both spends must root to the same anchor, so the first witness is carried forward over
+        // the second leaf.
+        let mut tree = CommitmentTree::<orchard::tree::MerkleHashOrchard, 32>::empty();
+        tree.append(leaf_of(&zec_note)).unwrap();
+        let mut zec_witness = IncrementalWitness::from_tree(tree.clone()).unwrap();
+        tree.append(leaf_of(&asset_note)).unwrap();
+        zec_witness.append(leaf_of(&asset_note)).unwrap();
+        let asset_witness = IncrementalWitness::from_tree(tree).unwrap();
+
+        let bundle_version = orchard::bundle::BundleVersion::zsa();
+        let mut builder = orchard::builder::Builder::new(
+            orchard::builder::BundleType::DEFAULT,
+            bundle_version,
+            bundle_version.default_flags(),
+            asset_witness.root().into(),
+        )
+        .unwrap();
+        builder
+            .add_spend(fvk.clone(), zec_note, zec_witness.path().unwrap().into())
+            .unwrap();
+        builder
+            .add_spend(fvk, asset_note, asset_witness.path().unwrap().into())
+            .unwrap();
+        for _ in 0..2 {
+            builder
+                .add_output(
+                    None,
+                    recipient,
+                    orchard::value::NoteValue::from_raw(1_000),
+                    AssetBase::zatoshi(),
+                    [0u8; 512],
+                )
+                .unwrap();
+        }
+
+        // The totals are two spends and two outputs, which the old count reads as two actions,
+        // while ZEC needs two actions and the custom asset one more.
+        assert_eq!(
+            orchard::builder::BundleType::DEFAULT.num_actions(bundle_version.default_flags(), 2, 2),
+            Ok(2)
+        );
+        assert_eq!(
+            super::orchard_action_count(&builder, false, bundle_version).unwrap(),
             3
         );
     }
@@ -2421,6 +3323,7 @@ mod tests {
                     None,
                     recipient,
                     orchard::value::NoteValue::from_raw(10_000),
+                    orchard::note::AssetBase::zatoshi(),
                     [0u8; 512],
                 )
                 .unwrap();
@@ -2492,6 +3395,7 @@ mod tests {
         let note = orchard::Note::from_parts(
             recipient,
             orchard::value::NoteValue::from_raw(100_000),
+            orchard::note::AssetBase::zatoshi(),
             rho,
             rseed,
             orchard::note::NoteVersion::V2,
@@ -2611,6 +3515,10 @@ mod tests {
             orchard_builder: None,
             orchard_bundle_version: None,
             ironwood_builder: None,
+            #[cfg(zcash_unstable = "nuzsa")]
+            issuance_builder: None,
+            #[cfg(zcash_unstable = "nuzsa")]
+            issuance_isk: None,
             _progress_notifier: (),
         };
 
@@ -2715,7 +3623,12 @@ mod tests {
             .unwrap();
 
         assert_matches!(
-            builder.mock_build(&TransparentSigningSet::new(), &[], &[], OsRng),
+            builder.mock_build(
+                &TransparentSigningSet::new(),
+                &[],
+                &[],
+                OsRng,
+            ),
             Err(Error::CoinbaseExpiryHeightMismatch {
                 target_height,
                 expiry_height,
@@ -2726,7 +3639,8 @@ mod tests {
     #[test]
     #[cfg(feature = "circuits")]
     fn binding_sig_present_if_shielded_spend() {
-        let extsk = ExtendedSpendingKey::master(&[]);
+        let extsk =
+            ExtendedSpendingKey::master(&[]).expect("the derivation path yields a valid key");
         let dfvk = extsk.to_diversifiable_full_viewing_key();
         let to = dfvk.default_address().1;
 
@@ -2734,7 +3648,7 @@ mod tests {
 
         let note1 = to.create_note(
             sapling::value::NoteValue::from_raw(50000),
-            Rseed::BeforeZip212(jubjub::Fr::random(&mut rng)),
+            Rseed::BeforeZip212(jubjub::Fr::random(&mut Rng010(&mut rng))),
         );
         let cmu1 = Node::from_cmu(&note1.cmu());
         let mut tree = CommitmentTree::<Node, 32>::empty();
@@ -2779,7 +3693,8 @@ mod tests {
         let mut rng = OsRng;
 
         // Just use the master key as the ExtendedSpendingKey for this test
-        let extsk = ExtendedSpendingKey::master(&[]);
+        let extsk =
+            ExtendedSpendingKey::master(&[]).expect("the derivation path yields a valid key");
         let tx_height = TEST_NETWORK
             .activation_height(NetworkUpgrade::Sapling)
             .unwrap();
@@ -2796,7 +3711,12 @@ mod tests {
             };
             let builder = Builder::new(TEST_NETWORK, tx_height, build_config);
             assert_matches!(
-                builder.mock_build(&TransparentSigningSet::new(), &[], &[], OsRng),
+                builder.mock_build(
+                    &TransparentSigningSet::new(),
+                    &[],
+                    &[],
+                    OsRng,
+                ),
                 Err(Error::InsufficientFunds(expected)) if expected == MINIMUM_FEE.into()
             );
         }
@@ -2827,7 +3747,12 @@ mod tests {
                 )
                 .unwrap();
             assert_matches!(
-                builder.mock_build(&TransparentSigningSet::new(), extsks, &[], OsRng),
+                builder.mock_build(
+                    &TransparentSigningSet::new(),
+                    extsks,
+                    &[],
+                    OsRng
+                ),
                 Err(Error::InsufficientFunds(expected)) if
                     expected == (Zatoshis::const_from_u64(50000) + MINIMUM_FEE).unwrap().into()
             );
@@ -2851,7 +3776,12 @@ mod tests {
                 )
                 .unwrap();
             assert_matches!(
-                builder.mock_build(&TransparentSigningSet::new(), extsks, &[], OsRng),
+                builder.mock_build(
+                    &TransparentSigningSet::new(),
+                    extsks,
+                    &[],
+                    OsRng
+                ),
                 Err(Error::InsufficientFunds(expected)) if expected ==
                     (Zatoshis::const_from_u64(50000) + MINIMUM_FEE).unwrap().into()
             );
@@ -2872,7 +3802,12 @@ mod tests {
             builder.set_zip233_amount(Zatoshis::const_from_u64(50000));
 
             assert_matches!(
-                builder.mock_build(&TransparentSigningSet::new(), extsks, &[], OsRng),
+                builder.mock_build(
+                    &TransparentSigningSet::new(),
+                    extsks,
+                    &[],
+                    OsRng
+                ),
                 Err(Error::InsufficientFunds(expected)) if expected ==
                     (Zatoshis::const_from_u64(50000) + MINIMUM_FEE).unwrap().into()
             );
@@ -2880,7 +3815,7 @@ mod tests {
 
         let note1 = to.create_note(
             sapling::value::NoteValue::from_raw(59999),
-            Rseed::BeforeZip212(jubjub::Fr::random(&mut rng)),
+            Rseed::BeforeZip212(jubjub::Fr::random(&mut Rng010(&mut rng))),
         );
         let cmu1 = Node::from_cmu(&note1.cmu());
         let mut tree = CommitmentTree::<Node, 32>::empty();
@@ -2920,7 +3855,12 @@ mod tests {
                 )
                 .unwrap();
             assert_matches!(
-                builder.mock_build(&TransparentSigningSet::new(), extsks, &[], OsRng),
+                builder.mock_build(
+                    &TransparentSigningSet::new(),
+                    extsks,
+                    &[],
+                    OsRng
+                ),
                 Err(Error::InsufficientFunds(expected)) if expected == ZatBalance::const_from_i64(1)
             );
         }
@@ -2960,14 +3900,19 @@ mod tests {
                 .unwrap();
             builder.set_zip233_amount(Zatoshis::const_from_u64(10000));
             assert_matches!(
-                builder.mock_build(&TransparentSigningSet::new(), extsks, &[], OsRng),
+                builder.mock_build(
+                    &TransparentSigningSet::new(),
+                    extsks,
+                    &[],
+                    OsRng
+                ),
                 Err(Error::InsufficientFunds(expected)) if expected == ZatBalance::const_from_i64(1)
             );
         }
 
         let note2 = to.create_note(
             sapling::value::NoteValue::from_raw(1),
-            Rseed::BeforeZip212(jubjub::Fr::random(&mut rng)),
+            Rseed::BeforeZip212(jubjub::Fr::random(&mut Rng010(&mut rng))),
         );
         let cmu2 = Node::from_cmu(&note2.cmu());
         tree.append(cmu2).unwrap();
@@ -3075,6 +4020,769 @@ mod tests {
                 Some(Zatoshis::const_from_u64(15_000))
             );
         }
+    }
+
+    /// An issuance that only transparent inputs pay for still gets the Action Group that ZIP 227
+    /// requires, and the fee counts its dummy actions.
+    #[cfg(all(
+        feature = "circuits",
+        feature = "transparent-inputs",
+        zcash_unstable = "nuzsa"
+    ))]
+    #[test]
+    fn issuance_without_other_ironwood_use_has_an_action_group() {
+        const TRANSPARENT_INPUTS: usize = 1;
+        // The reference note and the note for the recipient.
+        const ISSUE_NOTES: usize = 2;
+
+        let network = nu_zsa_test_network();
+        let tx_height = network.activation_height(NetworkUpgrade::NuZsa).unwrap();
+        let sk = SpendingKey::from_zip32_seed(&[1u8; 32], 1, AccountId::ZERO).unwrap();
+        let recipient = FullViewingKey::from(&sk).address_at(0u32, Scope::External);
+
+        let issue = |ironwood_anchor, ironwood_padding| {
+            let mut builder = Builder::new(
+                network,
+                tx_height,
+                BuildConfig::Standard {
+                    sapling_anchor: None,
+                    orchard_anchor: None,
+                    ironwood_anchor,
+                    orchard_padding: BundlePadding::DEFAULT,
+                    ironwood_padding,
+                },
+            );
+            builder
+                .propose_version::<Infallible>(TxVersion::VZsa)
+                .unwrap();
+            builder
+                .init_issuance_bundle::<Infallible>(
+                    IssueAuthKey::from_zip32_seed(&[1u8; 32], 1, 0).unwrap(),
+                    compute_asset_desc_hash(&NonEmpty::from_slice(b"Asset").unwrap()),
+                    Some(IssueInfo {
+                        recipient,
+                        value: NoteValue::from_raw(1),
+                    }),
+                    true,
+                    OsRng,
+                )
+                .map(|()| builder)
+        };
+
+        // The Action Group needs an anchor.
+        assert_matches!(
+            issue(None, BundlePadding::DEFAULT).err(),
+            Some(Error::IronwoodBuilderNotAvailable)
+        );
+
+        for (padding, actions) in [(BundlePadding::DEFAULT, 2), (BundlePadding::UNPADDED, 1)] {
+            let mut builder = issue(Some(orchard::Anchor::empty_tree()), padding).unwrap();
+
+            let logical_actions =
+                TRANSPARENT_INPUTS + actions + ISSUE_NOTES + zip317::CREATION_COST;
+            let fee = (zip317::MARGINAL_FEE * logical_actions).unwrap();
+
+            let mut transparent_signing_set = TransparentSigningSet::new();
+            let tsk = AccountPrivKey::from_seed(&network, &[0u8; 32], AccountId::ZERO).unwrap();
+            let pubkey = transparent_signing_set.add_key(
+                tsk.derive_external_secret_key(NonHardenedChildIndex::ZERO)
+                    .unwrap(),
+            );
+            let address = tsk
+                .to_account_pubkey()
+                .derive_external_ivk()
+                .unwrap()
+                .derive_address(NonHardenedChildIndex::ZERO)
+                .unwrap();
+            builder
+                .add_transparent_p2pkh_input(
+                    pubkey,
+                    OutPoint::fake(),
+                    TxOut::new(fee, address.script().into()),
+                )
+                .unwrap();
+
+            assert_eq!(builder.get_fee(&zip317::FeeRule::standard()).unwrap(), fee);
+            let build_result = builder
+                .mock_build(&transparent_signing_set, &[], &[], OsRng)
+                .unwrap();
+            let tx = build_result.transaction();
+
+            let bundle = tx.ironwood_bundle().unwrap();
+            assert_eq!(bundle.actions().len(), actions);
+            verify_issue_bundle_actions(
+                tx.issue_bundle().unwrap(),
+                |_| None,
+                bundle.actions().first().nullifier(),
+            )
+            .unwrap();
+        }
+    }
+
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    #[test]
+    fn check_zsa_issuance_fees() {
+        const OLD_NOTE_VALUE: u64 = 10_000_000;
+
+        // The scenario in the test issues:
+        // - one note of a previously issued asset (asset_desc_hash_1), and
+        // - two notes of a newly created asset (asset_desc_hash_2): the first note is the
+        //   reference note and the second note is another note of the same newly created asset.
+        // The expected number of logical actions is:
+        // - 2 Orchard Actions (the minimum required for an Orchard bundle),
+        // - 3 issued notes in total,
+        // - 1 * 100 for the contribution of the newly created asset.
+        // The logical_actions is therefore 105, leading to a fee of 105 * 5_000 = 525_000 zatoshis.
+        const EXPECTED_FEE: u64 = 525_000;
+
+        let mut rng = OsRng;
+        let network = nu_zsa_test_network();
+        let tx_height = network.activation_height(NetworkUpgrade::NuZsa).unwrap();
+
+        // Generate keys
+        let sk = SpendingKey::from_zip32_seed(&[1u8; 32], 1, AccountId::ZERO).unwrap();
+        let fvk = FullViewingKey::from(&sk);
+        let recipient = fvk.address_at(0u32, Scope::External);
+        let isk = IssueAuthKey::from_zip32_seed(&[1u8; 32], 1, 0).unwrap();
+        let ik = IssueValidatingKey::from(&isk);
+
+        // Create a test note in the Orchard tree
+        let note = {
+            let bundle_version = BundleVersion::zsa();
+            let mut builder = orchard::builder::Builder::new(
+                orchard::builder::BundleType::DEFAULT,
+                bundle_version,
+                bundle_version.default_flags(),
+                orchard::Anchor::empty_tree(),
+            )
+            .unwrap();
+            builder
+                .add_output(
+                    None,
+                    recipient,
+                    NoteValue::from_raw(OLD_NOTE_VALUE),
+                    AssetBase::zatoshi(),
+                    Memo::Empty.encode().into_bytes(),
+                )
+                .unwrap();
+            let (bundle, meta) = builder.build::<i64>(&mut rng).unwrap().unwrap();
+            let action = bundle
+                .actions()
+                .get(meta.output_action_index(0).unwrap())
+                .unwrap();
+            let (note, _, _) = try_note_decryption(
+                &NoteEncryptionDomain::<ZSAVersion>::for_action(action),
+                &fvk.to_ivk(Scope::External).prepare(),
+                action,
+            )
+            .unwrap();
+            note
+        };
+
+        let (anchor, merkle_path) = {
+            let leaf = MerkleHashOrchard::from_cmx(&note.commitment().into());
+            let mut tree = ShardTree::<_, 32, 16>::new(
+                MemoryShardStore::<MerkleHashOrchard, u32>::empty(),
+                100,
+            );
+            tree.append(leaf, incrementalmerkletree::Retention::Marked)
+                .unwrap();
+            tree.checkpoint(9_999_999).unwrap();
+            let path = tree
+                .witness_at_checkpoint_depth(0.into(), 0)
+                .unwrap()
+                .unwrap();
+            (path.root(leaf).into(), path.into())
+        };
+
+        let mut builder = Builder::new(
+            network,
+            tx_height,
+            BuildConfig::Standard {
+                sapling_anchor: Some(sapling::Anchor::empty_tree()),
+                orchard_anchor: None,
+                ironwood_anchor: Some(anchor),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
+
+        // Define two assets: one previously issued, one newly created
+        let asset_1 = compute_asset_desc_hash(&NonEmpty::from_slice(b"This is Asset 1").unwrap());
+        let asset_2 = compute_asset_desc_hash(&NonEmpty::from_slice(b"This is Asset 2").unwrap());
+
+        let prev_issued = AssetBase::custom(&AssetId::new_v0(&ik, &asset_1));
+
+        // Add spend and output for fees
+        builder
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), note, merkle_path)
+            .unwrap();
+        builder
+            .add_ironwood_output::<zip317::FeeRule>(
+                Some(fvk.to_ovk(Scope::External)),
+                recipient,
+                Zatoshis::from_u64(OLD_NOTE_VALUE - EXPECTED_FEE).unwrap(),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+
+        // Issue previously issued asset and newly created asset
+        builder
+            .init_issuance_bundle::<zip317::FeeRule>(
+                isk,
+                asset_1,
+                Some(IssueInfo {
+                    recipient,
+                    value: NoteValue::from_raw(1),
+                }),
+                false,
+                OsRng,
+            )
+            .unwrap();
+        builder
+            .add_recipient::<zip317::FeeRule>(
+                asset_2,
+                recipient,
+                NoteValue::from_raw(1),
+                true,
+                OsRng,
+            )
+            .unwrap();
+
+        let build_result = builder
+            .mock_build(
+                &TransparentSigningSet::new(),
+                &[],
+                &[SpendAuthorizingKey::from(&sk)],
+                OsRng,
+            )
+            .unwrap();
+        let tx = build_result.transaction();
+
+        // Verify: 2 Ironwood actions, 3 issued notes,
+        // fee = 5000 * (2 + 3 + 100) = 525_000 (as in the EXPECTED_FEE calculation above).
+        assert_eq!(tx.ironwood_bundle().unwrap().actions().len(), 2);
+        assert_eq!(tx.issue_bundle().unwrap().get_all_notes().len(), 3);
+        assert_eq!(
+            tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
+            Some(Zatoshis::const_from_u64(EXPECTED_FEE))
+        );
+
+        // The issue bundle passes the consensus check, with asset 1 issued earlier.
+        let first_nullifier = tx.ironwood_bundle().unwrap().actions().first().nullifier();
+        verify_issue_bundle(
+            tx.issue_bundle().unwrap(),
+            vzsa_shielded_sighash(tx),
+            |asset| (*asset == prev_issued).then(|| issued_earlier(*asset)),
+            first_nullifier,
+        )
+        .unwrap();
+    }
+
+    /// A vZSA transaction can move a custom asset: the ZSA note is spent from and paid back into
+    /// the Ironwood slot, while an Ironwood (V3) ZEC note covers the fee.
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    #[test]
+    fn transfer_custom_asset_in_vzsa() {
+        const ZEC_NOTE_VALUE: u64 = 10_000_000;
+        // Far above `MAX_MONEY`, which limits ZEC only.
+        const ASSET_VALUE: u64 = MAX_NOTE_VALUE;
+
+        // Two Ironwood actions, which is also the ZIP 317 grace count, so the fee is the
+        // marginal fee twice over.
+        let expected_fee = (zip317::MARGINAL_FEE * 2usize).unwrap();
+        let zec_output_value = (Zatoshis::const_from_u64(ZEC_NOTE_VALUE) - expected_fee).unwrap();
+
+        let mut rng = OsRng;
+        let network = nu_zsa_test_network();
+        let tx_height = network.activation_height(NetworkUpgrade::NuZsa).unwrap();
+
+        let sk = SpendingKey::from_zip32_seed(&[7u8; 32], 1, AccountId::ZERO).unwrap();
+        let fvk = FullViewingKey::from(&sk);
+        let recipient = fvk.address_at(0u32, Scope::External);
+        let isk = IssueAuthKey::from_zip32_seed(&[7u8; 32], 1, 0).unwrap();
+        let ik = IssueValidatingKey::from(&isk);
+        let asset_desc =
+            compute_asset_desc_hash(&NonEmpty::from_slice(b"Transferable asset").unwrap());
+        let asset = AssetBase::custom(&AssetId::new_v0(&ik, &asset_desc));
+
+        // The notes are built directly rather than through a setup bundle: an output-only bundle
+        // cannot carry a custom asset, because padding it would need a split note to spend.
+        let mut make_note = |value: u64, asset: AssetBase, rho_seed: u8, version| -> Note {
+            let rho = Option::from(Rho::from_bytes(&[rho_seed; 32])).unwrap();
+            let rseed = loop {
+                let mut bytes = [0u8; 32];
+                rng.fill_bytes(&mut bytes);
+                if let Some(rseed) = Option::from(RandomSeed::from_bytes(bytes, &rho)) {
+                    break rseed;
+                }
+            };
+            Option::from(Note::from_parts(
+                recipient,
+                NoteValue::from_raw(value),
+                asset,
+                rho,
+                rseed,
+                version,
+            ))
+            .unwrap()
+        };
+        let zec_note = make_note(ZEC_NOTE_VALUE, AssetBase::zatoshi(), 1, NoteVersion::V3);
+        let asset_note = make_note(ASSET_VALUE, asset, 2, NoteVersion::ZSA);
+
+        // Both notes share one commitment tree, so their witnesses share an anchor.
+        let (anchor, zec_path, asset_path) = {
+            let mut tree = ShardTree::<_, 32, 16>::new(
+                MemoryShardStore::<MerkleHashOrchard, u32>::empty(),
+                100,
+            );
+            let zec_leaf = MerkleHashOrchard::from_cmx(&zec_note.commitment().into());
+            let asset_leaf = MerkleHashOrchard::from_cmx(&asset_note.commitment().into());
+            tree.append(zec_leaf, incrementalmerkletree::Retention::Marked)
+                .unwrap();
+            tree.append(asset_leaf, incrementalmerkletree::Retention::Marked)
+                .unwrap();
+            tree.checkpoint(9_999_999).unwrap();
+            let zec_path = tree
+                .witness_at_checkpoint_depth(0.into(), 0)
+                .unwrap()
+                .unwrap();
+            let asset_path = tree
+                .witness_at_checkpoint_depth(1.into(), 0)
+                .unwrap()
+                .unwrap();
+            assert_eq!(zec_path.root(zec_leaf), asset_path.root(asset_leaf));
+            (
+                zec_path.root(zec_leaf).into(),
+                zec_path.into(),
+                asset_path.into(),
+            )
+        };
+
+        let mut builder = Builder::new(
+            network,
+            tx_height,
+            BuildConfig::Standard {
+                sapling_anchor: Some(sapling::Anchor::empty_tree()),
+                orchard_anchor: None,
+                ironwood_anchor: Some(anchor),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
+
+        builder
+            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
+            .unwrap();
+        builder
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), asset_note, asset_path)
+            .unwrap();
+        // The custom asset moves in full; the ZEC note pays for itself minus the fee.
+        builder
+            .add_ironwood_output_zsa::<zip317::FeeRule>(
+                Some(fvk.to_ovk(Scope::External)),
+                recipient,
+                NoteValue::from_raw(ASSET_VALUE),
+                asset,
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        builder
+            .add_ironwood_output::<zip317::FeeRule>(
+                Some(fvk.to_ovk(Scope::External)),
+                recipient,
+                zec_output_value,
+                MemoBytes::empty(),
+            )
+            .unwrap();
+
+        let build_result = builder
+            .mock_build(
+                &TransparentSigningSet::new(),
+                &[],
+                &[SpendAuthorizingKey::from(&sk)],
+                OsRng,
+            )
+            .unwrap();
+        let tx = build_result.transaction();
+
+        assert_eq!(
+            tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
+            Some(expected_fee)
+        );
+
+        let bundle = tx.ironwood_bundle().unwrap();
+        let vk = orchard::circuit::VerifyingKey::build(bundle.bundle_version().circuit_version());
+        bundle.verify_proof(&vk).unwrap();
+
+        // The custom asset must survive into a decryptable output of the Ironwood slot.
+        let ivk = fvk.to_ivk(Scope::External).prepare();
+        let carries_asset = tx
+            .ironwood_bundle()
+            .unwrap()
+            .actions()
+            .iter()
+            .filter_map(|action| {
+                try_note_decryption(
+                    &NoteEncryptionDomain::<ZSAVersion>::for_action(action),
+                    &ivk,
+                    action,
+                )
+            })
+            .any(|(note, _, _): (Note, _, _)| {
+                note.asset() == asset && note.value().inner() == ASSET_VALUE
+            });
+        assert!(carries_asset, "no Ironwood output carries the custom asset");
+    }
+
+    /// `add_ironwood_spend` takes Ironwood (V3) notes and `add_ironwood_spend_zsa` takes ZSA notes,
+    /// and only in a vZSA transaction.
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    #[test]
+    fn ironwood_and_zsa_spends_take_their_own_note_versions() {
+        let new_builder = |tx_version| {
+            let mut builder = Builder::new(
+                nu_zsa_test_network(),
+                11u32.into(),
+                BuildConfig::Standard {
+                    sapling_anchor: None,
+                    orchard_anchor: None,
+                    ironwood_anchor: Some(orchard::Anchor::empty_tree()),
+                    orchard_padding: BundlePadding::DEFAULT,
+                    ironwood_padding: BundlePadding::DEFAULT,
+                },
+            );
+            builder.propose_version::<Infallible>(tx_version).unwrap();
+            builder
+        };
+        let (fvk, v3_note, v3_path) = ironwood_note_with_version(NoteVersion::V3);
+        let (_, zsa_note, zsa_path) = ironwood_note_with_version(NoteVersion::ZSA);
+
+        assert_matches!(
+            new_builder(TxVersion::VZsa).add_ironwood_spend::<Infallible>(
+                fvk.clone(),
+                zsa_note,
+                zsa_path.clone()
+            ),
+            Err(Error::IronwoodSpendUnsupportedNoteVersion(NoteVersion::ZSA))
+        );
+        assert_matches!(
+            new_builder(TxVersion::VZsa).add_ironwood_spend_zsa::<Infallible>(
+                fvk.clone(),
+                v3_note,
+                v3_path
+            ),
+            Err(Error::IronwoodSpendUnsupportedNoteVersion(NoteVersion::V3))
+        );
+        assert_matches!(
+            new_builder(TxVersion::V6)
+                .add_ironwood_spend_zsa::<Infallible>(fvk, zsa_note, zsa_path),
+            Err(Error::ZsaRequiresVZsa)
+        );
+    }
+
+    /// `add_ironwood_output_zsa` accepts only a custom asset in a non-coinbase vZSA transaction.
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    #[test]
+    fn zsa_output_refusals() {
+        let standard = |ironwood_anchor| BuildConfig::Standard {
+            sapling_anchor: None,
+            orchard_anchor: None,
+            ironwood_anchor,
+            orchard_padding: BundlePadding::DEFAULT,
+            ironwood_padding: BundlePadding::DEFAULT,
+        };
+        let empty_tree = standard(Some(orchard::Anchor::empty_tree()));
+        let coinbase = BuildConfig::Coinbase { miner_data: None };
+
+        let isk = IssueAuthKey::from_zip32_seed(&[7u8; 32], 1, 0).unwrap();
+        let asset_desc = compute_asset_desc_hash(&NonEmpty::from_slice(b"Asset").unwrap());
+        let asset = AssetBase::custom(&AssetId::new_v0(
+            &IssueValidatingKey::from(&isk),
+            &asset_desc,
+        ));
+        let (fvk, _, _) = ironwood_note_with_version(NoteVersion::ZSA);
+
+        let add_output = |tx_version, build_config, asset| {
+            let mut builder = Builder::new(nu_zsa_test_network(), 11u32.into(), build_config);
+            builder.propose_version::<Infallible>(tx_version).unwrap();
+            builder.add_ironwood_output_zsa::<Infallible>(
+                None,
+                fvk.address_at(0u32, Scope::External),
+                NoteValue::from_raw(1),
+                asset,
+                MemoBytes::empty(),
+            )
+        };
+
+        assert_matches!(
+            add_output(TxVersion::V6, empty_tree.clone(), asset),
+            Err(Error::ZsaRequiresVZsa)
+        );
+        assert_matches!(
+            add_output(TxVersion::VZsa, empty_tree.clone(), AssetBase::zatoshi()),
+            Err(Error::CustomAssetRequired)
+        );
+        assert_matches!(
+            add_output(TxVersion::VZsa, coinbase, asset),
+            Err(Error::CustomAssetInCoinbase)
+        );
+        assert_matches!(
+            add_output(TxVersion::VZsa, standard(None), asset),
+            Err(Error::IronwoodBuilderNotAvailable)
+        );
+        assert_matches!(add_output(TxVersion::VZsa, empty_tree, asset), Ok(()));
+    }
+
+    /// A vZSA transaction can spend an Ironwood (V3) ZEC note, which is how ZEC reaches vZSA from a
+    /// V6 transaction, and the spend can fund an issuance.
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    #[test]
+    fn spend_v3_note_in_vzsa() {
+        const NOTE_VALUE: u64 = 10_000_000;
+        // Two Ironwood actions, two issued notes (the reference note and the issued one) and
+        // the creation of one asset.
+        let expected_fee = (zip317::MARGINAL_FEE * (2 + 2 + zip317::CREATION_COST)).unwrap();
+
+        let network = nu_zsa_test_network();
+        let tx_height = network.activation_height(NetworkUpgrade::NuZsa).unwrap();
+
+        let sk = SpendingKey::from_zip32_seed(&[9u8; 32], 1, AccountId::ZERO).unwrap();
+        let fvk = FullViewingKey::from(&sk);
+        let recipient = fvk.address_at(0u32, Scope::External);
+        let isk = IssueAuthKey::from_zip32_seed(&[9u8; 32], 1, 0).unwrap();
+
+        let rho = Rho::from_bytes(&[3; 32]).unwrap();
+        let rseed = (0u8..=255)
+            .find_map(|b| RandomSeed::from_bytes([b; 32], &rho).into_option())
+            .expect("at least one test rseed is valid");
+        let note = Note::from_parts(
+            recipient,
+            NoteValue::from_raw(NOTE_VALUE),
+            AssetBase::zatoshi(),
+            rho,
+            rseed,
+            NoteVersion::V3,
+        )
+        .unwrap();
+
+        let (anchor, merkle_path) = {
+            let leaf = MerkleHashOrchard::from_cmx(&note.commitment().into());
+            let mut tree = ShardTree::<_, 32, 16>::new(
+                MemoryShardStore::<MerkleHashOrchard, u32>::empty(),
+                100,
+            );
+            tree.append(leaf, incrementalmerkletree::Retention::Marked)
+                .unwrap();
+            tree.checkpoint(9_999_999).unwrap();
+            let path = tree
+                .witness_at_checkpoint_depth(0.into(), 0)
+                .unwrap()
+                .unwrap();
+            (path.root(leaf).into(), path.into())
+        };
+
+        let mut builder = Builder::new(
+            network,
+            tx_height,
+            BuildConfig::Standard {
+                sapling_anchor: None,
+                orchard_anchor: None,
+                ironwood_anchor: Some(anchor),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
+
+        builder
+            .add_ironwood_spend::<zip317::FeeRule>(fvk.clone(), note, merkle_path)
+            .unwrap();
+        builder
+            .add_ironwood_output::<zip317::FeeRule>(
+                Some(fvk.to_ovk(Scope::External)),
+                recipient,
+                (Zatoshis::const_from_u64(NOTE_VALUE) - expected_fee).unwrap(),
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        builder
+            .init_issuance_bundle::<zip317::FeeRule>(
+                isk,
+                compute_asset_desc_hash(&NonEmpty::from_slice(b"Funded by a V3 note").unwrap()),
+                Some(IssueInfo {
+                    recipient,
+                    value: NoteValue::from_raw(1),
+                }),
+                true,
+                OsRng,
+            )
+            .unwrap();
+
+        let build_result = builder
+            .mock_build(
+                &TransparentSigningSet::new(),
+                &[],
+                &[SpendAuthorizingKey::from(&sk)],
+                OsRng,
+            )
+            .unwrap();
+        let tx = build_result.transaction();
+
+        let bundle = tx.ironwood_bundle().unwrap();
+        let vk = orchard::circuit::VerifyingKey::build(bundle.bundle_version().circuit_version());
+        bundle.verify_proof(&vk).unwrap();
+        assert!(
+            bundle
+                .actions()
+                .iter()
+                .any(|action| *action.nullifier() == note.nullifier(&fvk))
+        );
+        assert_eq!(
+            tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
+            Some(expected_fee)
+        );
+        // The issued notes take their rho from the first nullifier of the ZSA bundle.
+        let first_nullifier = bundle.actions().first().nullifier();
+        verify_issue_bundle_actions(tx.issue_bundle().unwrap(), |_| None, first_nullifier).unwrap();
+    }
+
+    /// Burning is a ZSA feature, so it must reach the Ironwood slot: the burned asset is spent
+    /// from that slot and recorded in the bundle's burn list, while a ZEC note covers the fee.
+    #[cfg(all(feature = "circuits", zcash_unstable = "nuzsa"))]
+    #[test]
+    fn burn_custom_asset_in_vzsa() {
+        const ZEC_NOTE_VALUE: u64 = 10_000_000;
+        const BURN_VALUE: u64 = 7;
+
+        // Two Ironwood actions, which is also the ZIP 317 grace count.
+        let expected_fee = (zip317::MARGINAL_FEE * 2usize).unwrap();
+        let zec_output_value = (Zatoshis::const_from_u64(ZEC_NOTE_VALUE) - expected_fee).unwrap();
+
+        let mut rng = OsRng;
+        let network = nu_zsa_test_network();
+        let tx_height = network.activation_height(NetworkUpgrade::NuZsa).unwrap();
+
+        let sk = SpendingKey::from_zip32_seed(&[9u8; 32], 1, AccountId::ZERO).unwrap();
+        let fvk = FullViewingKey::from(&sk);
+        let recipient = fvk.address_at(0u32, Scope::External);
+        let isk = IssueAuthKey::from_zip32_seed(&[9u8; 32], 1, 0).unwrap();
+        let ik = IssueValidatingKey::from(&isk);
+        let asset_desc = compute_asset_desc_hash(&NonEmpty::from_slice(b"Burnable asset").unwrap());
+        let asset = AssetBase::custom(&AssetId::new_v0(&ik, &asset_desc));
+
+        let mut make_note = |value: u64, asset: AssetBase, rho_seed: u8| -> Note {
+            let rho = Option::from(Rho::from_bytes(&[rho_seed; 32])).unwrap();
+            let rseed = loop {
+                let mut bytes = [0u8; 32];
+                rng.fill_bytes(&mut bytes);
+                if let Some(rseed) = Option::from(RandomSeed::from_bytes(bytes, &rho)) {
+                    break rseed;
+                }
+            };
+            Option::from(Note::from_parts(
+                recipient,
+                NoteValue::from_raw(value),
+                asset,
+                rho,
+                rseed,
+                NoteVersion::ZSA,
+            ))
+            .unwrap()
+        };
+        let zec_note = make_note(ZEC_NOTE_VALUE, AssetBase::zatoshi(), 3);
+        let asset_note = make_note(BURN_VALUE, asset, 4);
+
+        let (anchor, zec_path, asset_path) = {
+            let mut tree = ShardTree::<_, 32, 16>::new(
+                MemoryShardStore::<MerkleHashOrchard, u32>::empty(),
+                100,
+            );
+            let zec_leaf = MerkleHashOrchard::from_cmx(&zec_note.commitment().into());
+            let asset_leaf = MerkleHashOrchard::from_cmx(&asset_note.commitment().into());
+            tree.append(zec_leaf, incrementalmerkletree::Retention::Marked)
+                .unwrap();
+            tree.append(asset_leaf, incrementalmerkletree::Retention::Marked)
+                .unwrap();
+            tree.checkpoint(9_999_999).unwrap();
+            let zec_path = tree
+                .witness_at_checkpoint_depth(0.into(), 0)
+                .unwrap()
+                .unwrap();
+            let asset_path = tree
+                .witness_at_checkpoint_depth(1.into(), 0)
+                .unwrap()
+                .unwrap();
+            (
+                zec_path.root(zec_leaf).into(),
+                zec_path.into(),
+                asset_path.into(),
+            )
+        };
+
+        let mut builder = Builder::new(
+            network,
+            tx_height,
+            BuildConfig::Standard {
+                sapling_anchor: Some(sapling::Anchor::empty_tree()),
+                orchard_anchor: None,
+                ironwood_anchor: Some(anchor),
+                orchard_padding: BundlePadding::DEFAULT,
+                ironwood_padding: BundlePadding::DEFAULT,
+            },
+        );
+        builder
+            .propose_version::<Infallible>(TxVersion::VZsa)
+            .unwrap();
+
+        builder
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), zec_note, zec_path)
+            .unwrap();
+        builder
+            .add_ironwood_spend_zsa::<zip317::FeeRule>(fvk.clone(), asset_note, asset_path)
+            .unwrap();
+        builder
+            .add_ironwood_output::<zip317::FeeRule>(
+                Some(fvk.to_ovk(Scope::External)),
+                recipient,
+                zec_output_value,
+                MemoBytes::empty(),
+            )
+            .unwrap();
+        // The asset is spent but not paid out: it is burned instead.
+        builder
+            .add_burn::<zip317::FeeRule>(NoteValue::from_raw(BURN_VALUE), asset)
+            .unwrap();
+
+        let build_result = builder
+            .mock_build(
+                &TransparentSigningSet::new(),
+                &[],
+                &[SpendAuthorizingKey::from(&sk)],
+                OsRng,
+            )
+            .unwrap();
+        let tx = build_result.transaction();
+
+        assert_eq!(
+            tx.fee_paid(|_| Err(BalanceError::Overflow)).unwrap(),
+            Some(expected_fee)
+        );
+        assert!(
+            tx.ironwood_bundle()
+                .unwrap()
+                .burn()
+                .contains(&(asset, NoteValue::from_raw(BURN_VALUE))),
+            "the burn was not recorded in the Ironwood bundle"
+        );
     }
 
     #[cfg(all(feature = "circuits", feature = "std"))]

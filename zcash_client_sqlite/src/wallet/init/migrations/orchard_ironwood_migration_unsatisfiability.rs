@@ -596,7 +596,7 @@ mod tests {
     #[cfg(feature = "orchard")]
     fn built_transfer_pczt() -> (Vec<u8>, [u8; 32]) {
         use orchard::keys::{FullViewingKey, Scope, SpendingKey};
-        use orchard::note::{Note, NoteVersion, RandomSeed, Rho};
+        use orchard::note::{AssetBase, Note, NoteVersion, RandomSeed, Rho};
         use orchard::value::NoteValue;
         use rand_chacha::ChaCha8Rng;
         use rand_core::{RngCore, SeedableRng};
@@ -638,6 +638,7 @@ mod tests {
                 if let Some(note) = Note::from_parts(
                     fvk.address_at(0u32, Scope::External),
                     NoteValue::from_raw(value),
+                    AssetBase::zatoshi(),
                     rho,
                     rseed,
                     NoteVersion::V2,

@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 
 use incrementalmerkletree::{Hashable, Level};
 use orchard::keys::{FullViewingKey, Scope, SpendAuthorizingKey, SpendingKey};
-use orchard::note::{ExtractedNoteCommitment, Note, NoteVersion, RandomSeed, Rho};
+use orchard::note::{AssetBase, ExtractedNoteCommitment, Note, NoteVersion, RandomSeed, Rho};
 use orchard::tree::{MerkleHashOrchard, MerklePath};
 use orchard::value::NoteValue;
 use orchard::{Anchor, NOTE_COMMITMENT_TREE_DEPTH};
@@ -103,6 +103,8 @@ pub fn regtest_network(nu6_3_active: bool) -> LocalNetwork {
         nu6_3,
         #[cfg(zcash_unstable = "nu7")]
         nu7: None,
+        #[cfg(zcash_unstable = "nuzsa")]
+        nu_zsa: None,
     }
 }
 
@@ -122,9 +124,16 @@ fn orchard_note(fvk: &FullViewingKey, value: u64, rng: &mut ChaCha8Rng) -> Note 
             break rseed;
         }
     };
-    Note::from_parts(recipient, note_value, rho, rseed, NoteVersion::V2)
-        .into_option()
-        .expect("valid note parts")
+    Note::from_parts(
+        recipient,
+        note_value,
+        AssetBase::zatoshi(),
+        rho,
+        rseed,
+        NoteVersion::V2,
+    )
+    .into_option()
+    .expect("valid note parts")
 }
 
 /// An Orchard note of `value` owned by `fvk`, with its randomness derived from `seed` (so

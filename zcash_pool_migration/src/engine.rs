@@ -1534,6 +1534,10 @@ fn canonical_fees<P: zcash_protocol::consensus::Parameters>(
         0,
         PREP_TX_ACTIONS,
         0,
+        #[cfg(zcash_unstable = "nuzsa")]
+        0,
+        #[cfg(zcash_unstable = "nuzsa")]
+        0,
     )?;
     let transfer_fee_buffer = fee_rule.fee_required(
         params,
@@ -1544,6 +1548,10 @@ fn canonical_fees<P: zcash_protocol::consensus::Parameters>(
         0,
         CROSSING_SOURCE_ACTIONS,
         CROSSING_DESTINATION_ACTIONS,
+        #[cfg(zcash_unstable = "nuzsa")]
+        0,
+        #[cfg(zcash_unstable = "nuzsa")]
+        0,
     )?;
     Ok((prep_tx_fee, transfer_fee_buffer))
 }
@@ -4917,6 +4925,8 @@ pub(crate) mod tests {
             nu6_3: Some(BlockHeight::from_u32(10)),
             #[cfg(zcash_unstable = "nu7")]
             nu7: None,
+            #[cfg(zcash_unstable = "nuzsa")]
+            nu_zsa: None,
         }
     }
 

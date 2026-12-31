@@ -1,4 +1,5 @@
 use std::{convert::Infallible, num::NonZeroU8, sync::OnceLock};
+use zcash_primitives::rand_compat::Rng010;
 
 use ::transparent::{
     address::{Script, TransparentAddress},
@@ -8,6 +9,8 @@ use ::transparent::{
     zip48,
 };
 use orchard::{
+    note::AssetBase,
+    note_encryption::OrchardDomain,
     primitives::redpallas::{self, SpendAuth},
     tree::MerkleHashOrchard,
 };
@@ -490,10 +493,12 @@ fn sapling_to_orchard() {
     let mut rng = OsRng;
 
     // Create a Sapling account to send funds from.
-    let sapling_extsk = sapling::zip32::ExtendedSpendingKey::master(&[1; 32]);
+    let sapling_extsk = sapling::zip32::ExtendedSpendingKey::master(&[1; 32])
+        .expect("the derivation path yields a valid key");
     let sapling_dfvk = sapling_extsk.to_diversifiable_full_viewing_key();
     let sapling_internal_dfvk = sapling_extsk
         .derive_internal()
+        .expect("the derivation path yields a valid key")
         .to_diversifiable_full_viewing_key();
     let sapling_recipient = sapling_dfvk.default_address().1;
 
@@ -519,7 +524,7 @@ fn sapling_to_orchard() {
             )
             .unwrap();
         let (bundle, meta) = sapling_builder
-            .build::<LocalTxProver, LocalTxProver, _, i64>(&[], &mut rng)
+            .build::<LocalTxProver, LocalTxProver, _, i64>(&[], &mut Rng010(&mut rng))
             .unwrap()
             .unwrap();
         let output = bundle
@@ -605,7 +610,7 @@ fn sapling_to_orchard() {
     let pczt = Updater::new(pczt)
         .update_sapling_with(|mut updater| {
             updater.update_spend_with(index, |mut spend_updater| {
-                spend_updater.set_proof_generation_key(sapling_extsk.expsk.proof_generation_key())
+                spend_updater.set_proof_generation_key(sapling_extsk.expsk().proof_generation_key())
             })
         })
         .unwrap()
@@ -636,7 +641,7 @@ fn sapling_to_orchard() {
     // Apply signatures.
     let mut signer = Signer::new(pczt).unwrap();
     signer
-        .sign_sapling(index, &sapling_extsk.expsk.ask)
+        .sign_sapling(index, sapling_extsk.expsk().ask())
         .unwrap();
     let pczt_with_sapling_signatures = signer.finish();
     check_round_trip(&pczt_with_sapling_signatures);
@@ -688,14 +693,20 @@ fn orchard_to_orchard() {
         )
         .unwrap();
         orchard_builder
-            .add_output(None, recipient, value, Memo::Empty.encode().into_bytes())
+            .add_output(
+                None,
+                recipient,
+                value,
+                AssetBase::zatoshi(),
+                Memo::Empty.encode().into_bytes(),
+            )
             .unwrap();
         let (bundle, meta) = orchard_builder.build::<i64>(&mut rng).unwrap().unwrap();
         let action = bundle
             .actions()
             .get(meta.output_action_index(0).unwrap())
             .unwrap();
-        let domain = orchard::note_encryption::OrchardDomain::for_action(action);
+        let domain = OrchardDomain::for_action(action);
         let (note, _, _) = try_note_decryption(&domain, &orchard_ivk.prepare(), action).unwrap();
         note
     };
@@ -904,7 +915,13 @@ fn orchard_low_level_signer_uses_preverified_signing_parse() {
         )
         .unwrap();
         orchard_builder
-            .add_output(None, recipient, value, Memo::Empty.encode().into_bytes())
+            .add_output(
+                None,
+                recipient,
+                value,
+                AssetBase::zatoshi(),
+                Memo::Empty.encode().into_bytes(),
+            )
             .unwrap();
         let (bundle, meta) = orchard_builder.build::<i64>(&mut rng).unwrap().unwrap();
         let action = bundle
@@ -1206,10 +1223,12 @@ fn redacted_sapling_anchor_round_trips_v2() {
 fn redacted_sapling_anchor_can_be_restored_after_signing() {
     let mut rng = OsRng;
 
-    let sapling_extsk = sapling::zip32::ExtendedSpendingKey::master(&[1; 32]);
+    let sapling_extsk = sapling::zip32::ExtendedSpendingKey::master(&[1; 32])
+        .expect("the derivation path yields a valid key");
     let sapling_dfvk = sapling_extsk.to_diversifiable_full_viewing_key();
     let sapling_internal_dfvk = sapling_extsk
         .derive_internal()
+        .expect("the derivation path yields a valid key")
         .to_diversifiable_full_viewing_key();
     let sapling_recipient = sapling_dfvk.default_address().1;
 
@@ -1229,7 +1248,7 @@ fn redacted_sapling_anchor_can_be_restored_after_signing() {
             )
             .unwrap();
         let (bundle, meta) = sapling_builder
-            .build::<LocalTxProver, LocalTxProver, _, i64>(&[], &mut rng)
+            .build::<LocalTxProver, LocalTxProver, _, i64>(&[], &mut Rng010(&mut rng))
             .unwrap()
             .unwrap();
         let output = bundle
@@ -1299,7 +1318,7 @@ fn redacted_sapling_anchor_can_be_restored_after_signing() {
     let pczt = Updater::new(pczt)
         .update_sapling_with(|mut updater| {
             updater.update_spend_with(index, |mut spend_updater| {
-                spend_updater.set_proof_generation_key(sapling_extsk.expsk.proof_generation_key())
+                spend_updater.set_proof_generation_key(sapling_extsk.expsk().proof_generation_key())
             })
         })
         .unwrap()
@@ -1314,7 +1333,7 @@ fn redacted_sapling_anchor_can_be_restored_after_signing() {
     let mut signer = Signer::new(pczt).unwrap();
     let sighash = signer.shielded_sighash();
     signer
-        .sign_sapling(index, &sapling_extsk.expsk.ask)
+        .sign_sapling(index, sapling_extsk.expsk().ask())
         .unwrap();
     let signed = signer.finish();
 
@@ -1361,10 +1380,12 @@ fn wallet_can_set_sapling_witness_after_signing() {
     let mut rng = OsRng;
 
     // Create a Sapling account to spend from and send back to.
-    let sapling_extsk = sapling::zip32::ExtendedSpendingKey::master(&[1; 32]);
+    let sapling_extsk = sapling::zip32::ExtendedSpendingKey::master(&[1; 32])
+        .expect("the derivation path yields a valid key");
     let sapling_dfvk = sapling_extsk.to_diversifiable_full_viewing_key();
     let sapling_internal_dfvk = sapling_extsk
         .derive_internal()
+        .expect("the derivation path yields a valid key")
         .to_diversifiable_full_viewing_key();
     let sapling_recipient = sapling_dfvk.default_address().1;
 
@@ -1385,7 +1406,7 @@ fn wallet_can_set_sapling_witness_after_signing() {
             )
             .unwrap();
         let (bundle, meta) = sapling_builder
-            .build::<LocalTxProver, LocalTxProver, _, i64>(&[], &mut rng)
+            .build::<LocalTxProver, LocalTxProver, _, i64>(&[], &mut Rng010(&mut rng))
             .unwrap()
             .unwrap();
         let output = bundle
@@ -1460,7 +1481,7 @@ fn wallet_can_set_sapling_witness_after_signing() {
     let pczt = Updater::new(pczt)
         .update_sapling_with(|mut updater| {
             updater.update_spend_with(index, |mut spend_updater| {
-                spend_updater.set_proof_generation_key(sapling_extsk.expsk.proof_generation_key())
+                spend_updater.set_proof_generation_key(sapling_extsk.expsk().proof_generation_key())
             })
         })
         .unwrap()
@@ -1470,7 +1491,7 @@ fn wallet_can_set_sapling_witness_after_signing() {
     let mut signer = Signer::new(pczt).unwrap();
     let sighash = signer.shielded_sighash();
     signer
-        .sign_sapling(index, &sapling_extsk.expsk.ask)
+        .sign_sapling(index, sapling_extsk.expsk().ask())
         .unwrap();
     let signed = signer.finish();
 
@@ -1537,6 +1558,8 @@ fn pre_nu6_3_test_network() -> zcash_protocol::local_consensus::LocalNetwork {
         nu6_3: None,
         #[cfg(zcash_unstable = "nu7")]
         nu7: None,
+        #[cfg(zcash_unstable = "nuzsa")]
+        nu_zsa: None,
     }
 }
 
@@ -1555,6 +1578,8 @@ fn nu6_3_test_network() -> zcash_protocol::local_consensus::LocalNetwork {
         nu6_3: Some(BlockHeight::from_u32(10)),
         #[cfg(zcash_unstable = "nu7")]
         nu7: None,
+        #[cfg(zcash_unstable = "nuzsa")]
+        nu_zsa: None,
     }
 }
 
@@ -1588,7 +1613,13 @@ fn redacted_orchard_anchor_can_be_restored_after_signing() {
         )
         .unwrap();
         orchard_builder
-            .add_output(None, recipient, value, Memo::Empty.encode().into_bytes())
+            .add_output(
+                None,
+                recipient,
+                value,
+                AssetBase::zatoshi(),
+                Memo::Empty.encode().into_bytes(),
+            )
             .unwrap();
         let (bundle, meta) = orchard_builder.build::<i64>(&mut rng).unwrap().unwrap();
         let action = bundle
@@ -1736,7 +1767,13 @@ fn wallet_can_set_orchard_witness_after_signing() {
         )
         .unwrap();
         orchard_builder
-            .add_output(None, recipient, value, Memo::Empty.encode().into_bytes())
+            .add_output(
+                None,
+                recipient,
+                value,
+                AssetBase::zatoshi(),
+                Memo::Empty.encode().into_bytes(),
+            )
             .unwrap();
         let (bundle, meta) = orchard_builder.build::<i64>(&mut rng).unwrap().unwrap();
         let action = bundle
@@ -1908,7 +1945,13 @@ fn wallet_can_set_ironwood_witness_after_signing() {
         )
         .unwrap();
         orchard_builder
-            .add_output(None, recipient, value, Memo::Empty.encode().into_bytes())
+            .add_output(
+                None,
+                recipient,
+                value,
+                AssetBase::zatoshi(),
+                Memo::Empty.encode().into_bytes(),
+            )
             .unwrap();
         let (bundle, meta) = orchard_builder.build::<i64>(&mut rng).unwrap().unwrap();
         let action = bundle
@@ -2085,7 +2128,13 @@ fn ironwood_low_level_signer_uses_preverified_signing_parse() {
         )
         .unwrap();
         orchard_builder
-            .add_output(None, recipient, value, Memo::Empty.encode().into_bytes())
+            .add_output(
+                None,
+                recipient,
+                value,
+                AssetBase::zatoshi(),
+                Memo::Empty.encode().into_bytes(),
+            )
             .unwrap();
         let (bundle, meta) = orchard_builder.build::<i64>(&mut rng).unwrap().unwrap();
         let action = bundle
@@ -2370,7 +2419,13 @@ fn builder_can_defer_anchors_until_proving() {
         )
         .unwrap();
         orchard_builder
-            .add_output(None, recipient, value, Memo::Empty.encode().into_bytes())
+            .add_output(
+                None,
+                recipient,
+                value,
+                AssetBase::zatoshi(),
+                Memo::Empty.encode().into_bytes(),
+            )
             .unwrap();
         let (bundle, meta) = orchard_builder.build::<i64>(&mut rng).unwrap().unwrap();
         let action = bundle

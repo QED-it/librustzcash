@@ -15,13 +15,17 @@ use {
     ::orchard::{
         Address, Note, ValuePool,
         bundle::BundleVersion,
-        note::{ExtractedNoteCommitment, Nullifier, RandomSeed, Rho},
-        note_encryption::{CompactAction, IronwoodDomain, OrchardDomain, OrchardNoteEncryption},
+        note::{AssetBase, ExtractedNoteCommitment, Nullifier, RandomSeed, Rho},
+        note_encryption::{
+            COMPACT_NOTE_SIZE_VANILLA, COMPACT_NOTE_SIZE_ZSA, CompactAction,
+            CompactNoteCiphertextBytes, IronwoodDomain, NoteCiphertextBytes, OrchardDomain,
+            OrchardNoteEncryption,
+        },
         value::{NoteValue, ValueCommitTrapdoor, ValueCommitment},
     },
-    ff::PrimeField,
+    pasta_curves::group::ff::PrimeField,
     zcash_note_encryption::{
-        COMPACT_NOTE_SIZE, Domain, ENC_CIPHERTEXT_SIZE, EphemeralKeyBytes, ShieldedOutput,
+        Domain, EphemeralKeyBytes, ShieldedOutput, note_bytes::NoteBytes,
         try_output_recovery_with_pkd_esk,
     },
     zcash_protocol::consensus::{BranchId, OrchardProtocolRevision},
@@ -190,8 +194,7 @@ pub(crate) mod testing {
     use {
         super::{Action, EncCiphertext, Output, Spend},
         alloc::collections::BTreeMap,
-        ff::Field,
-        pasta_curves::pallas,
+        pasta_curves::{group::ff::Field, pallas},
     };
 
     /// Derives a valid Orchard value commitment encoding for the given value and
@@ -352,25 +355,40 @@ fn recover_memo_plaintext_from_ciphertext_and_action(
     note_version: NoteVersion,
 ) -> Option<MemoPlaintext> {
     struct OutputRecoveryData {
-        cmx: [u8; 32],
+        cmx: ExtractedNoteCommitment,
         ephemeral_key: [u8; 32],
-        enc_ciphertext: [u8; ENC_CIPHERTEXT_SIZE],
+        enc_ciphertext: NoteCiphertextBytes,
     }
 
-    impl<D> ShieldedOutput<D, ENC_CIPHERTEXT_SIZE> for OutputRecoveryData
+    // Generic over the domain, but pinned to the note-byte types every orchard domain shares.
+    impl<D> ShieldedOutput<D> for OutputRecoveryData
     where
-        D: Domain<ExtractedCommitmentBytes = [u8; 32]>,
+        D: Domain<
+                ExtractedCommitment = ExtractedNoteCommitment,
+                NoteCiphertextBytes = NoteCiphertextBytes,
+                CompactNoteCiphertextBytes = CompactNoteCiphertextBytes,
+            >,
     {
         fn ephemeral_key(&self) -> EphemeralKeyBytes {
             EphemeralKeyBytes(self.ephemeral_key)
         }
 
-        fn cmstar_bytes(&self) -> [u8; 32] {
-            self.cmx
+        fn cmstar(&self) -> &ExtractedNoteCommitment {
+            &self.cmx
         }
 
-        fn enc_ciphertext(&self) -> &[u8; ENC_CIPHERTEXT_SIZE] {
-            &self.enc_ciphertext
+        fn enc_ciphertext(&self) -> Option<&NoteCiphertextBytes> {
+            Some(&self.enc_ciphertext)
+        }
+
+        fn enc_ciphertext_compact(&self) -> CompactNoteCiphertextBytes {
+            // The compact prefix length follows the ciphertext variant.
+            let compact_size = match self.enc_ciphertext {
+                NoteCiphertextBytes::Vanilla(_) => COMPACT_NOTE_SIZE_VANILLA,
+                NoteCiphertextBytes::Zsa(_) => COMPACT_NOTE_SIZE_ZSA,
+            };
+            CompactNoteCiphertextBytes::from_slice(&self.enc_ciphertext.as_ref()[..compact_size])
+                .expect("the compact prefix has the size of its own variant")
         }
     }
 
@@ -380,7 +398,14 @@ fn recover_memo_plaintext_from_ciphertext_and_action(
         output: &OutputRecoveryData,
     ) -> Option<MemoPlaintext>
     where
-        D: Domain<Note = Note, Memo = [u8; MEMO_SIZE], ExtractedCommitmentBytes = [u8; 32]>,
+        D: Domain<
+                Note = Note,
+                Memo = [u8; MEMO_SIZE],
+                ExtractedCommitment = ExtractedNoteCommitment,
+                ExtractedCommitmentBytes = [u8; 32],
+                NoteCiphertextBytes = NoteCiphertextBytes,
+                CompactNoteCiphertextBytes = CompactNoteCiphertextBytes,
+            >,
     {
         let pk_d = D::get_pk_d(note);
         let esk = D::derive_esk(note)?;
@@ -390,10 +415,21 @@ fn recover_memo_plaintext_from_ciphertext_and_action(
     }
 
     let enc_ciphertext = match &action.output.enc_ciphertext {
-        EncCiphertext::Encrypted(ciphertext) => ciphertext.as_slice().try_into().ok()?,
+        // The variant is selected by length: a Vanilla or a ZSA note ciphertext.
+        EncCiphertext::Encrypted(ciphertext) => NoteCiphertextBytes::from_slice(ciphertext)?,
         // we return None here to avoid excess sets or clone operations, as the caller need not do anything in this case.
         EncCiphertext::MemoPlaintext(_) => return None,
     };
+    // Memo recovery is best-effort and should not resolve redacted fields.
+    // Callers that want redacted `cmx` restored should use `resolve_fields`.
+    let cmx_bytes = action.output.cmx?;
+    let cmx = Option::from(ExtractedNoteCommitment::from_bytes(&cmx_bytes))?;
+    let output = OutputRecoveryData {
+        cmx,
+        ephemeral_key: action.output.ephemeral_key,
+        enc_ciphertext,
+    };
+
     let recipient = Option::from(Address::from_raw_address_bytes(
         action.output.recipient.as_ref()?,
     ))?;
@@ -402,26 +438,18 @@ fn recover_memo_plaintext_from_ciphertext_and_action(
     let note = Option::from(Note::from_parts(
         recipient,
         NoteValue::from_raw(action.output.value?),
+        AssetBase::zatoshi(),
         rho,
         rseed,
         note_version,
     ))?;
 
     let nullifier = Option::from(Nullifier::from_bytes(&action.spend.nullifier))?;
-    // Memo recovery is best-effort and should not resolve redacted fields.
-    // Callers that want redacted `cmx` restored should use `resolve_fields`.
-    let cmx_bytes = action.output.cmx?;
-    let cmx = Option::from(ExtractedNoteCommitment::from_bytes(&cmx_bytes))?;
-    let output = OutputRecoveryData {
-        cmx: cmx_bytes,
-        ephemeral_key: action.output.ephemeral_key,
-        enc_ciphertext,
-    };
     let compact_action = CompactAction::from_parts(
         nullifier,
         cmx,
         EphemeralKeyBytes(action.output.ephemeral_key),
-        output.enc_ciphertext[..COMPACT_NOTE_SIZE].try_into().ok()?,
+        ShieldedOutput::<OrchardDomain>::enc_ciphertext_compact(&output),
     );
 
     match note_version {
@@ -435,6 +463,8 @@ fn recover_memo_plaintext_from_ciphertext_and_action(
             &note,
             &output,
         ),
+        // FIXME: PCZT builds no ZSA bundle, so no ZSA action reaches this point.
+        NoteVersion::ZSA => None,
     }
 }
 
@@ -935,6 +965,10 @@ pub(crate) mod v2 {
             match note_version {
                 NoteVersion::V2 => Self::V2,
                 NoteVersion::V3 => Self::V3,
+                // FIXME: the PCZT v2 format has no ZSA note version, and PCZT builds no ZSA
+                // bundle, so a ZSA note version never reaches serialization.
+                #[cfg(feature = "orchard")]
+                NoteVersion::ZSA => unreachable!("PCZT does not support ZSA bundles"),
             }
         }
     }
@@ -1189,7 +1223,7 @@ pub(crate) mod v2 {
             ::orchard::{
                 Note,
                 keys::{FullViewingKey, Scope, SpendingKey},
-                note::{ExtractedNoteCommitment, RandomSeed, Rho},
+                note::{AssetBase, ExtractedNoteCommitment, RandomSeed, Rho},
                 note_encryption::{OrchardDomain, OrchardNoteEncryption},
                 value::NoteValue,
             },
@@ -1332,6 +1366,7 @@ pub(crate) mod v2 {
             let note = Option::from(Note::from_parts(
                 recipient,
                 value,
+                AssetBase::zatoshi(),
                 rho,
                 rseed,
                 NoteVersion::V2,
@@ -1361,7 +1396,7 @@ pub(crate) mod v2 {
                     cmx: Some(ExtractedNoteCommitment::from(note.commitment()).to_bytes()),
                     ephemeral_key: OrchardDomain::epk_bytes(encryptor.epk()).0,
                     enc_ciphertext: EncCiphertext::Encrypted(
-                        encryptor.encrypt_note_plaintext().to_vec(),
+                        encryptor.encrypt_note_plaintext().as_ref().to_vec(),
                     ),
                     out_ciphertext: Vec::new(),
                     recipient: Some(recipient.to_raw_address_bytes()),
@@ -1878,9 +1913,16 @@ pub(crate) fn verify_witnesses_root_to_anchor(
             .rseed()
             .ok_or(AnchorConsistencyError::IncompleteSpendData)?;
 
-        let note = orchard::Note::from_parts(recipient, *value, rho, rseed, *spend.note_version())
-            .into_option()
-            .ok_or(AnchorConsistencyError::IncompleteSpendData)?;
+        let note = orchard::Note::from_parts(
+            recipient,
+            *value,
+            orchard::note::AssetBase::zatoshi(),
+            rho,
+            rseed,
+            *spend.note_version(),
+        )
+        .into_option()
+        .ok_or(AnchorConsistencyError::IncompleteSpendData)?;
         let cmx = orchard::note::ExtractedNoteCommitment::from(note.commitment());
         let computed_anchor = witness.root(cmx);
 
@@ -1929,6 +1971,7 @@ impl Output {
                 self.value
                     .ok_or(orchard::pczt::ParseError::InvalidExtractedNoteCommitment)?,
             ),
+            orchard::note::AssetBase::zatoshi(),
             rho,
             rseed,
             note_version,
@@ -1984,6 +2027,7 @@ impl Output {
                 self.value
                     .ok_or(orchard::pczt::ParseError::InvalidEncCiphertext)?,
             ),
+            AssetBase::zatoshi(),
             rho,
             rseed,
             note_version,
@@ -1992,7 +2036,7 @@ impl Output {
         .ok_or(orchard::pczt::ParseError::InvalidEncCiphertext)?;
         let encryptor = OrchardNoteEncryption::new(None, note, memo);
         let ephemeral_key = OrchardDomain::epk_bytes(encryptor.epk()).0;
-        let enc_ciphertext = encryptor.encrypt_note_plaintext().to_vec();
+        let enc_ciphertext = encryptor.encrypt_note_plaintext().as_ref().to_vec();
 
         if ephemeral_key != self.ephemeral_key {
             return Err(orchard::pczt::ParseError::InvalidEncCiphertext);
@@ -2321,7 +2365,7 @@ impl Bundle {
                         cmx: Some(output.cmx().to_bytes()),
                         ephemeral_key: output.encrypted_note().epk_bytes,
                         enc_ciphertext: EncCiphertext::Encrypted(
-                            output.encrypted_note().enc_ciphertext.to_vec(),
+                            output.encrypted_note().enc_ciphertext.as_ref().to_vec(),
                         ),
                         out_ciphertext: output.encrypted_note().out_ciphertext.to_vec(),
                         recipient: action

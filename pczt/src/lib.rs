@@ -551,6 +551,16 @@ impl Pczt {
                     return Err(ExtractError::IronwoodNotSupported.into());
                 }
             }
+            // FIXME: vZSA replaces the Ironwood slot with an Ironwood-ZSA one, which PCZT cannot
+            // build; the version parse above never yields vZSA, so this arm is defensive.
+            #[cfg(zcash_unstable = "nuzsa")]
+            TxVersion::VZsa => {
+                return Err(ExtractError::UnsupportedTxVersion {
+                    version: global.tx_version,
+                    version_group_id: global.version_group_id,
+                }
+                .into());
+            }
             // The v6 transaction format does not exist prior to NU6.3 (the first
             // upgrade under which the Orchard protocol is at revision V3).
             TxVersion::V6 => {
@@ -586,6 +596,8 @@ impl Pczt {
         let orchard_bundle = extract_orchard(&orchard.bundle)?;
         let ironwood_bundle = extract_ironwood(&ironwood.bundle)?;
 
+        // FIXME: PCZT does not carry the Ironwood ZSA or issuance bundles yet; a vZSA transaction
+        // extracted here would silently lose them.
         let tx_data = match version {
             TxVersion::V6 => TransactionData::from_parts_v6(
                 consensus_branch_id,
@@ -665,6 +677,8 @@ impl Authorization for EffectsOnly {
     type TransparentAuth = ::transparent::bundle::EffectsOnly;
     type SaplingAuth = ::sapling::bundle::EffectsOnly;
     type OrchardAuth = ::orchard::bundle::EffectsOnly;
+    #[cfg(zcash_unstable = "nuzsa")]
+    type IssueAuth = ::orchard::issuance::EffectsOnly;
 }
 
 /// Helper to produce the correct sighash for a PCZT.

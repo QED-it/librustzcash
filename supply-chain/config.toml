@@ -34,16 +34,23 @@ audit-as-crates-io = true
 [policy.f4jumble]
 audit-as-crates-io = true
 
-[policy.incrementalmerkletree]
+[policy.halo2_gadgets]
+audit-as-crates-io = false
 
-[policy.incrementalmerkletree-testing]
+[policy.halo2_poseidon]
+audit-as-crates-io = false
+
+[policy.halo2_proofs]
+audit-as-crates-io = false
 
 [policy.orchard]
+audit-as-crates-io = false
 
 [policy.pczt]
 audit-as-crates-io = true
 
-[policy.shardtree]
+[policy.sinsemilla]
+audit-as-crates-io = false
 
 [policy.zcash]
 audit-as-crates-io = true
@@ -57,7 +64,7 @@ audit-as-crates-io = true
 [policy.zcash_client_sqlite]
 audit-as-crates-io = true
 
-[policy.zcash_encoding]
+[policy."zcash_encoding:0.5.0"]
 audit-as-crates-io = true
 
 [policy.zcash_history]
@@ -78,12 +85,8 @@ audit-as-crates-io = true
 [policy.zcash_protocol]
 audit-as-crates-io = true
 
-[policy.zcash_script]
-
 [policy.zcash_transparent]
 audit-as-crates-io = true
-
-[policy.zewif]
 
 [policy.zip321]
 audit-as-crates-io = true
@@ -192,10 +195,6 @@ criteria = "safe-to-deploy"
 version = "0.11.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.bellman]]
-version = "0.14.0"
-criteria = "safe-to-deploy"
-
 [[exemptions.bincode]]
 version = "2.0.1"
 criteria = "safe-to-deploy"
@@ -226,10 +225,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.block-buffer]]
 version = "0.11.0-rc.3"
-criteria = "safe-to-deploy"
-
-[[exemptions.bls12_381]]
-version = "0.8.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.bs58]]
@@ -524,10 +519,6 @@ criteria = "safe-to-run"
 version = "5.3.1"
 criteria = "safe-to-deploy"
 
-[[exemptions.ff]]
-version = "0.13.0"
-criteria = "safe-to-deploy"
-
 [[exemptions.figment]]
 version = "0.10.19"
 criteria = "safe-to-deploy"
@@ -598,10 +589,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.glob-match]]
 version = "0.2.1"
-criteria = "safe-to-deploy"
-
-[[exemptions.group]]
-version = "0.13.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.gumdrop]]
@@ -718,10 +705,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.js-sys]]
 version = "0.3.65"
-criteria = "safe-to-deploy"
-
-[[exemptions.jubjub]]
-version = "0.10.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.kqueue]]
@@ -876,10 +859,6 @@ criteria = "safe-to-deploy"
 version = "0.13.3"
 criteria = "safe-to-deploy"
 
-[[exemptions.pairing]]
-version = "0.23.0"
-criteria = "safe-to-deploy"
-
 [[exemptions.parking]]
 version = "2.2.0"
 criteria = "safe-to-deploy"
@@ -897,7 +876,7 @@ version = "0.5.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.pasta_curves]]
-version = "0.5.1"
+version = "0.5.2"
 criteria = "safe-to-deploy"
 
 [[exemptions.paste]]
@@ -1040,6 +1019,11 @@ criteria = "safe-to-run"
 version = "5.3.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.r-efi]]
+version = "6.0.0"
+criteria = "safe-to-deploy"
+notes = "Arrives through getrandom 0.4.3 with rand_core 0.10; this entry goes away once orchard 0.16 puts the workspace on one rand major."
+
 [[exemptions.radium]]
 version = "0.7.0"
 criteria = "safe-to-deploy"
@@ -1050,10 +1034,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.rdrand]]
 version = "0.8.3"
-criteria = "safe-to-deploy"
-
-[[exemptions.reddsa]]
-version = "0.5.1"
 criteria = "safe-to-deploy"
 
 [[exemptions.redox_syscall]]

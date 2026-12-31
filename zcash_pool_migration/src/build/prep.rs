@@ -225,6 +225,7 @@ where
             let note = orchard::note::Note::from_parts(
                 recipient,
                 orchard::value::NoteValue::from_raw(u64::from(out.value())),
+                orchard::note::AssetBase::zatoshi(),
                 rho,
                 rseed,
                 note_version,
